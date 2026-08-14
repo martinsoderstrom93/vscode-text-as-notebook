@@ -4,6 +4,8 @@ Open any Python (`.py`) or Markdown (`.md`) file as a native VS Code notebook. I
 
 This extension uses the same plain-text notebook formats as Jupytext. It does not pair or synchronize text files and `.ipynb` files: conversion is explicit, and supported text files can be opened, edited, and run as notebooks.
 
+[Install Text as Notebook from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=martinsoderstrom.vscode-text-as-notebook), or run `ext install martinsoderstrom.vscode-text-as-notebook` from the VS Code command line.
+
 ## Usage
 
 1. Install the extension and the [Jupyter extension](https://marketplace.visualstudio.com/items?itemName=ms-toolsai.jupyter).
