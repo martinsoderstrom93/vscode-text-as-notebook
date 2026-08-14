@@ -1,0 +1,9 @@
+{
+  "name": "tan-recovery-driver",
+  "displayName": "Text as Notebook recovery-harness driver",
+  "version": "0.0.1",
+  "publisher": "local",
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "activationEvents": ["*"]
+}

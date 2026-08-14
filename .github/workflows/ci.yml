@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  crosscheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      - run: pip install jupytext==1.19.4
+      - run: python3 tools/crosscheck/crosscheck.py
+
+  # @vscode/test-electron launches a real, headed VS Code and drives the extension
+  # in an extension host, including the ms-toolsai.jupyter dependency. Run across
+  # all three desktop OSes to cover cross-platform FileSystemProvider path handling
+  # such as Windows drive letters, separators, and case-insensitive paths.
+  # Only Linux needs a virtual display (xvfb); the hosted macOS/Windows runners have
+  # a real GUI session. fail-fast:false so one OS's failure doesn't cancel the others.
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install xvfb (Linux only)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Run integration tests (Linux, headless)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:integration
+      - name: Run integration tests (macOS / Windows)
+        if: runner.os != 'Linux'
+        run: npm run test:integration
+
+  # A test-owned NotebookController drives a genuine ipykernel, so this optional
+  # arm runs cells and validates real outputs plus the save-with-outputs path.
+  # `continue-on-error: true` keeps it informational: the fast kernel-free
+  # integration job above remains the required gate while live kernels can be
+  # asynchronous and environment-sensitive.
+  integration-kernel:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      - name: Install kernel deps + register a python3 kernelspec
+        run: |
+          pip install ipykernel jupyter_client
+          python -m ipykernel install --user --name python3
+      - name: Install xvfb
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Run kernel-backed integration arm (headless)
+        run: xvfb-run -a npm run test:integration:kernel

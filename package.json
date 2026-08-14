@@ -1,0 +1,225 @@
+{
+  "name": "vscode-text-as-notebook",
+  "displayName": "Text as Notebook",
+  "description": "Open percent-format text files (# %% cells) and jupytext-Markdown .md files as native notebooks with real kernels. The file on disk stays plain text.",
+  "version": "0.1.0",
+  "publisher": "martinsoderstrom",
+  "private": true,
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/martinsoderstrom93/vscode-text-as-notebook.git"
+  },
+  "bugs": {
+    "url": "https://github.com/martinsoderstrom93/vscode-text-as-notebook/issues"
+  },
+  "qna": false,
+  "keywords": [
+    "jupyter",
+    "jupytext",
+    "notebook",
+    "percent",
+    "py:percent",
+    "ipynb",
+    "cells",
+    "python",
+    "markdown"
+  ],
+  "engines": {
+    "node": ">=20",
+    "vscode": "^1.90.0"
+  },
+  "main": "./dist/extension.js",
+  "categories": [
+    "Notebooks"
+  ],
+  "activationEvents": [
+    "onFileSystem:pynb",
+    "onLanguage:markdown"
+  ],
+  "extensionDependencies": [
+    "ms-toolsai.jupyter"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "textAsNotebook.openAsNotebook",
+        "title": "Open as Notebook",
+        "category": "Text as Notebook"
+      },
+      {
+        "command": "textAsNotebook.convertToIpynb",
+        "title": "Convert to .ipynb",
+        "category": "Text as Notebook"
+      },
+      {
+        "command": "textAsNotebook.convertToPercentScript",
+        "title": "Convert to .py (# %% script)",
+        "category": "Text as Notebook"
+      },
+      {
+        "command": "textAsNotebook.convertToMarkdownNotebook",
+        "title": "Convert to .md",
+        "category": "Text as Notebook"
+      },
+      {
+        "command": "textAsNotebook.convertToPercentMarkers",
+        "title": "Convert Cell Markers to # %%",
+        "category": "Text as Notebook"
+      },
+      {
+        "command": "textAsNotebook.newPercentNotebook",
+        "title": "New Percent Notebook",
+        "category": "Text as Notebook"
+      },
+      {
+        "command": "textAsNotebook.newMarkdownNotebook",
+        "title": "New Markdown Notebook",
+        "category": "Text as Notebook"
+      },
+      {
+        "command": "textAsNotebook.openAsText",
+        "title": "Open as Text",
+        "category": "Text as Notebook",
+        "icon": "$(file-code)"
+      },
+      {
+        "command": "textAsNotebook.saveNotebookWithOutputs",
+        "title": "Save as .ipynb with Outputs",
+        "category": "Text as Notebook"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "textAsNotebook.submenu",
+        "label": "Text as Notebook"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "submenu": "textAsNotebook.submenu",
+          "when": "explorerResourceIsFolder || resourceExtname == .py || resourceExtname == .md || resourceExtname == .markdown || resourceExtname == .ipynb",
+          "group": "navigation"
+        }
+      ],
+      "textAsNotebook.submenu": [
+        {
+          "command": "textAsNotebook.newPercentNotebook",
+          "when": "explorerResourceIsFolder",
+          "group": "1_new@1"
+        },
+        {
+          "command": "textAsNotebook.newMarkdownNotebook",
+          "when": "explorerResourceIsFolder",
+          "group": "1_new@2"
+        },
+        {
+          "command": "textAsNotebook.openAsNotebook",
+          "when": "resourceExtname == .py || resourceExtname == .md || resourceExtname == .markdown",
+          "group": "2_convert"
+        },
+        {
+          "command": "textAsNotebook.convertToIpynb",
+          "when": "resourceExtname == .py || resourceExtname == .md || resourceExtname == .markdown",
+          "group": "2_convert"
+        },
+        {
+          "command": "textAsNotebook.convertToPercentMarkers",
+          "when": "resourceExtname == .py",
+          "group": "2_convert"
+        },
+        {
+          "command": "textAsNotebook.convertToPercentScript",
+          "when": "resourceExtname == .ipynb",
+          "group": "2_convert"
+        },
+        {
+          "command": "textAsNotebook.convertToMarkdownNotebook",
+          "when": "resourceExtname == .ipynb",
+          "group": "2_convert"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "textAsNotebook.openAsNotebook",
+          "when": "resourceExtname == .py || resourceExtname == .md || resourceExtname == .markdown"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "textAsNotebook.newPercentNotebook"
+        },
+        {
+          "command": "textAsNotebook.newMarkdownNotebook"
+        },
+        {
+          "command": "textAsNotebook.openAsNotebook",
+          "when": "resourceExtname == .py || resourceExtname == .md || resourceExtname == .markdown"
+        },
+        {
+          "command": "textAsNotebook.convertToIpynb",
+          "when": "resourceExtname == .py || resourceExtname == .md || resourceExtname == .markdown"
+        },
+        {
+          "command": "textAsNotebook.convertToPercentMarkers",
+          "when": "resourceExtname == .py"
+        },
+        {
+          "command": "textAsNotebook.convertToPercentScript",
+          "when": "resourceExtname == .ipynb"
+        },
+        {
+          "command": "textAsNotebook.convertToMarkdownNotebook",
+          "when": "resourceExtname == .ipynb"
+        },
+        {
+          "command": "textAsNotebook.openAsText",
+          "when": "resourceScheme == pynb"
+        },
+        {
+          "command": "textAsNotebook.saveNotebookWithOutputs",
+          "when": "resourceScheme == pynb"
+        }
+      ],
+      "notebook/toolbar": [
+        {
+          "command": "textAsNotebook.openAsText",
+          "when": "resourceScheme == pynb",
+          "group": "navigation"
+        },
+        {
+          "command": "textAsNotebook.saveNotebookWithOutputs",
+          "when": "resourceScheme == pynb",
+          "group": "textAsNotebook"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node",
+    "watch": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --watch",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "clean:integration": "node -e \"require('node:fs').rmSync('out',{recursive:true,force:true})\"",
+    "test:integration": "npm run build && npm run clean:integration && tsc -p tsconfig.integration.json && vscode-test",
+    "test:integration:kernel": "npm run build && npm run clean:integration && tsc -p tsconfig.integration.json && vscode-test --config .vscode-test.kernel.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.10",
+    "@types/node": "^26.1.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/test-cli": "^0.0.15",
+    "@vscode/test-electron": "^3.1.0",
+    "esbuild": "^0.25.0",
+    "mocha": "^11.7.6",
+    "tsx": "^4.8.1",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.9"
+  },
+  "dependencies": {
+    "yaml": "^2.9.0"
+  }
+}

@@ -1,0 +1,32 @@
+# The published VSIX contains only the extension bundle and Marketplace files.
+# This public template intentionally names only files that exist in the public
+# repository; private-dev files are excluded by the export allowlist instead.
+
+src/**
+tests/**
+fixtures/**
+tools/**
+integration/**
+.github/**
+.vscode/**
+out/**
+node_modules/**
+
+.gitattributes
+.gitignore
+.vscode-test.mjs
+.vscode-test.kernel.mjs
+CONTRIBUTING.md
+package-lock.json
+tsconfig.json
+tsconfig.integration.json
+vitest.config.ts
+PUBLIC_SOURCE.json
+
+media/make-icon.mjs
+media/notebook-command-palette.png
+media/open-as-notebook.png
+media/save-with-outputs.png
+
+**/*.map
+**/.DS_Store

@@ -1,0 +1,22 @@
+{
+  // Integration tests run inside a real VS Code extension host (Electron), so
+  // they compile to CommonJS `out/` for @vscode/test-cli's mocha runner and use
+  // the runtime `vscode` module + mocha globals. Kept separate from the root
+  // tsconfig (which is `noEmit` and covers the vscode-free src/ + tests/).
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2022"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true,
+    "sourceMap": true,
+    "outDir": "out",
+    "rootDir": ".",
+    "types": ["node", "mocha", "vscode"]
+  },
+  "include": ["integration/**/*.ts"]
+}

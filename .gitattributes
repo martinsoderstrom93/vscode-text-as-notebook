@@ -1,0 +1,10 @@
+# Enforce LF on all text files across platforms. The fixture corpus under
+# fixtures/** is byte-identity-tested against the transcoder's LF output, so a
+# CRLF checkout (Windows core.autocrlf=true) would break the release gate.
+# Keep every text file LF in the index AND the working tree, on every OS.
+* text=auto eol=lf
+
+# Binary assets — never apply line-ending conversion.
+*.png binary
+*.ico binary
+*.vsix binary

@@ -1,0 +1,15 @@
+node_modules/
+.venv/
+dist/
+
+# @vscode/test-electron: downloaded VS Code build + compiled integration output
+.vscode-test/
+out/
+# The integration host's workspace root is committed (empty) so watchers have a
+# real workspace folder; its per-test scratch subdirs are not.
+/integration/.workspace/*
+!/integration/.workspace/.gitkeep
+
+# Python bytecode cache (from the kernel arm)
+__pycache__/
+*.pyc
