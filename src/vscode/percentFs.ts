@@ -106,6 +106,13 @@ export class PercentNotebookFs implements vscode.FileSystemProvider {
     const bytes = await vscode.workspace.fs.readFile(real);
     try {
       const notebook = parseTextNotebook(decodeText(bytes, real), real.path);
+      // Without language_info, VS Code takes the notebook's language from the first
+      // code or raw cell. A raw header cell then makes every code cell look foreign,
+      // and saving writes vscode={"languageId": …} onto each of them.
+      const kernelspec = notebook.metadata["kernelspec"] as { language?: unknown } | undefined;
+      if (typeof kernelspec?.language === "string") {
+        notebook.metadata["language_info"] ??= { name: kernelspec.language };
+      }
       return new TextEncoder().encode(JSON.stringify(notebook));
     } catch (err) {
       void vscode.window.showErrorMessage(

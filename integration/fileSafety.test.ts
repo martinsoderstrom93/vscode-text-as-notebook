@@ -109,6 +109,16 @@ describe("file safety", () => {
     assert.strictEqual(readDisk(path.join(dir, "mixed.py")), "\uFEFF# %%\r\na = 1\nb = 2\r\n\r\n# %%\nx = 2\n");
   });
 
+  it("does not add cell languages when the header has a title and a kernel", async () => {
+    const text = (value: number) =>
+      "---\ntitle: T\njupyter:\n  kernelspec:\n    display_name: Python 3\n    language: python\n    name: python3\n---\n\n" +
+      "```python\nx = " + value + "\n```\n\n```python\ny = 1\n```\n";
+    const { doc } = await open("titled.md", text(1));
+    await setCellText(doc, 1, "x = 2");
+    assert.ok(await doc.save());
+    assert.strictEqual(files()["titled.md"], text(2));
+  });
+
   it("does not write text into an .ipynb chosen with File > Save As", async () => {
     const { fileUri } = writeFile(dir, "other.ipynb", "{}");
     const { doc } = await open("nb.py", "# %%\nx = 1\n");
