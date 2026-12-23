@@ -44,6 +44,7 @@ export type SerializeOptions = SynthesizeHeaderOptions;
 export function serializePercent(notebook: Notebook, options: SerializeOptions = {}): string {
   const stash = notebook.metadata?.text_as_notebook ?? {};
   const eol = stash.crlf ? "\r\n" : "\n";
+  const bom = stash.bom ? "\uFEFF" : "";
   const out: string[] = [];
 
   const allCells = notebook.cells ?? [];
@@ -51,7 +52,11 @@ export function serializePercent(notebook: Notebook, options: SerializeOptions =
   // H3-4e: the leading raw cell peeled from non-jupyter YAML header content is
   // reproduced by the header, not emitted as a cell. Reproduce the header bytes
   // verbatim when that cell is unchanged; reassemble from it when it was edited.
-  const headerCell = allCells.find((c) => c.metadata?.text_as_notebook?.from_header);
+  // Only that one cell: copying it to another place or notebook copies its stash
+  // too, and the copy must be written like any other raw cell.
+  const headerCell = stash.header
+    ? allCells.find((c) => c.metadata?.text_as_notebook?.from_header)
+    : undefined;
   if (stash.header) {
     // Verbatim wins, except where a specific surface of the same header was
     // edited: the peeled raw cell (H3-4e) and/or the surfaced kernel metadata
@@ -77,7 +82,7 @@ export function serializePercent(notebook: Notebook, options: SerializeOptions =
     out.push("");
   }
 
-  const cells = allCells.filter((cell) => !cell.metadata?.text_as_notebook?.from_header);
+  const cells = allCells.filter((cell) => cell !== headerCell);
   cells.forEach((cell, index) => {
     out.push(...cellLines(cell, index === 0));
 
@@ -91,9 +96,9 @@ export function serializePercent(notebook: Notebook, options: SerializeOptions =
   });
 
   if (out.length === 0) {
-    return "";
+    return bom;
   }
-  return out.join(eol) + (stash.no_final_newline ? "" : eol);
+  return bom + out.join(eol) + (stash.no_final_newline ? "" : eol);
 }
 
 function readLinesToNextCell(cell: NotebookCell): number {

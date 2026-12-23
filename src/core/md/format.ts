@@ -65,9 +65,11 @@ export function matchCodeFence(line: string): CodeFenceMatch | null {
 }
 
 /** The closing-fence matcher for a given open fence's extra backticks.
- * jupytext uses `re.compile("```" + extra)` (start-anchored, no `$`). */
+ * jupytext matches any line that *starts* with the fence, so in an unclosed block
+ * it takes the next opening fence (```` ```bash ````) as the end and drops that
+ * line. A closing fence carries nothing but backticks. */
 export function endCodeRe(extraBackticks: string): RegExp {
-  return new RegExp("^```" + extraBackticks);
+  return new RegExp("^```" + extraBackticks + "`*\\s*$");
 }
 
 /**

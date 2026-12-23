@@ -26,9 +26,11 @@
  * imports, matching the rest of `src/core`.
  */
 
+import { restoreLineEndings } from "./lineEndings.js";
 import { isLegacyMarker } from "./marker.js";
 import { parsePercent } from "./parse.js";
 import { serializePercent } from "./serialize.js";
+import { StringParser } from "./stringParser.js";
 
 export type ForeignConvention = "databricks" | "legacy-markers" | "light-markers";
 
@@ -42,15 +44,27 @@ export interface ConventionDetection {
 
 const DATABRICKS_HEADER = "# Databricks notebook source";
 const DATABRICKS_SEPARATOR_RE = /^# COMMAND -+\s*$/;
-const DATABRICKS_MAGIC_LANG_RE = /^# MAGIC %([\w-]+)/;
+const DATABRICKS_MAGIC_LANG_RE = /^# MAGIC %([\w-]+)\s*(.*)$/;
 const DATABRICKS_MAGIC_LINE_RE = /^# MAGIC ?(.*)$/;
 
-const LIGHT_START_RE = /^\s*#\s*\+(.*)$/;
-const LIGHT_END_RE = /^\s*#\s*-\s*$/;
-const LIGHT_TYPE_TAG_RE = /\[(markdown|md|raw)\]/;
+// Column 0 only, like jupytext, and `+` must stand alone: an indented comment or
+// a `# +-----+` table border is not a marker.
+const LIGHT_START_RE = /^#\s*\+(\s.*)?$/;
+const LIGHT_END_RE = /^#\s*-\s*$/;
 
-/** CRLF/final-newline handling, matching parsePercent's own normalization. */
-function normalizeLines(text: string): { lines: string[]; crlf: boolean; noFinalNewline: boolean } {
+interface NormalizedText {
+  lines: string[];
+  bom: boolean;
+  crlf: boolean;
+  noFinalNewline: boolean;
+}
+
+/** BOM/CRLF/final-newline handling, matching parsePercent's own normalization. */
+function normalizeLines(text: string): NormalizedText {
+  const bom = text.startsWith("\uFEFF");
+  if (bom) {
+    text = text.slice(1);
+  }
   let crlf = false;
   if (text.includes("\r\n")) {
     crlf = true;
@@ -61,15 +75,16 @@ function normalizeLines(text: string): { lines: string[]; crlf: boolean; noFinal
   if (!noFinalNewline) {
     lines.pop();
   }
-  return { lines, crlf, noFinalNewline };
+  return { lines, bom, crlf, noFinalNewline };
 }
 
-function denormalizeLines(lines: string[], crlf: boolean, noFinalNewline: boolean): string {
+function denormalizeLines(lines: string[], { bom, crlf, noFinalNewline }: NormalizedText): string {
+  const start = bom ? "\uFEFF" : "";
   if (lines.length === 0) {
-    return "";
+    return start;
   }
   const eol = crlf ? "\r\n" : "\n";
-  return lines.join(eol) + (noFinalNewline ? "" : eol);
+  return start + lines.join(eol) + (noFinalNewline ? "" : eol);
 }
 
 interface DatabricksResult {
@@ -103,9 +118,14 @@ function convertDatabricksBody(bodyLines: string[]): DatabricksResult {
     const magicMatch = declIdx === -1 ? null : DATABRICKS_MAGIC_LANG_RE.exec(seg[declIdx]!);
 
     if (magicMatch && (magicMatch[1] === "md" || magicMatch[1] === "md-sandbox")) {
-      const body = seg
-        .filter((_, i) => i !== declIdx)
-        .map((line) => DATABRICKS_MAGIC_LINE_RE.exec(line)?.[1] ?? line);
+      // The body stays commented, as percent format requires: a bare `# Title`
+      // would read back as plain "Title". Text may follow `%md` on its own line.
+      const body = seg.flatMap((line, i) => {
+        const content = i === declIdx ? magicMatch[2]! : DATABRICKS_MAGIC_LINE_RE.exec(line)?.[1];
+        if (content === undefined) return [line];
+        if (content === "") return i === declIdx ? [] : ["#"];
+        return ["# " + content];
+      });
       out.push("# %% [markdown]", ...body);
       cellCount++;
       return;
@@ -138,43 +158,58 @@ interface LightResult {
   cellCount: number;
 }
 
+/** Which lines are light markers, ignoring look-alikes inside string literals. */
+function findLightMarkers(lines: string[]): ("start" | "end" | null)[] {
+  let parser = new StringParser();
+  return lines.map((line) => {
+    if (!parser.isQuoted() && LIGHT_START_RE.test(line)) {
+      parser = new StringParser();
+      return "start";
+    }
+    const isEnd = !parser.isQuoted() && LIGHT_END_RE.test(line);
+    parser.readLine(line);
+    return isEnd ? "end" : null;
+  });
+}
+
 function convertLightBody(lines: string[]): LightResult {
   interface Segment {
-    kind: "plain" | "code" | "markdown" | "raw";
+    /** The `# %%` line for an explicit region; null for text outside one. */
+    marker: string | null;
     lines: string[];
   }
+  const markers = findLightMarkers(lines);
   const segments: Segment[] = [];
   let plain: string[] = [];
   let i = 0;
   while (i < lines.length) {
-    const start = LIGHT_START_RE.exec(lines[i]!);
-    if (!start) {
+    if (markers[i] !== "start") {
       plain.push(lines[i]!);
       i++;
       continue;
     }
-    segments.push({ kind: "plain", lines: plain });
+    segments.push({ marker: null, lines: plain });
     plain = [];
 
-    const tag = LIGHT_TYPE_TAG_RE.exec(start[1]!)?.[1];
-    const kind: Segment["kind"] = tag === "raw" ? "raw" : tag !== undefined ? "markdown" : "code";
+    // Both formats share the grammar after the marker: title, [type], metadata.
+    const marker = "# %%" + (LIGHT_START_RE.exec(lines[i]!)![1] ?? "").trimEnd();
     i++;
     const body: string[] = [];
-    while (i < lines.length && !LIGHT_START_RE.test(lines[i]!) && !LIGHT_END_RE.test(lines[i]!)) {
+    while (i < lines.length && markers[i] === null) {
       body.push(lines[i]!);
       i++;
     }
-    if (i < lines.length && LIGHT_END_RE.test(lines[i]!)) {
+    if (markers[i] === "end") {
       i++; // percent cells need no end marker — drop it
     }
-    segments.push({ kind, lines: body });
+    segments.push({ marker, lines: body });
   }
-  segments.push({ kind: "plain", lines: plain });
+  segments.push({ marker: null, lines: plain });
 
   const out: string[] = [];
   let cellCount = 0;
   segments.forEach((seg, idx) => {
-    if (seg.kind === "plain") {
+    if (seg.marker === null) {
       const hasContent = seg.lines.some((line) => line.trim() !== "");
       // Only the very first plain run can stay markerless (percent's implicit-
       // first-cell convention); a later one needs its own `# %%` to stay a
@@ -191,8 +226,7 @@ function convertLightBody(lines: string[]): LightResult {
       }
       return;
     }
-    const marker = seg.kind === "markdown" ? "# %% [markdown]" : seg.kind === "raw" ? "# %% [raw]" : "# %%";
-    out.push(marker, ...seg.lines);
+    out.push(seg.marker, ...seg.lines);
     cellCount++;
   });
 
@@ -234,7 +268,7 @@ export function detectForeignConvention(text: string): ConventionDetection | nul
     return { convention: "legacy-markers", cellCount: legacyMarkerCellCount(text), notes: [] };
   }
 
-  if (lines.some((line) => LIGHT_START_RE.test(line))) {
+  if (findLightMarkers(lines).includes("start")) {
     const result = convertLightBody(lines);
     return {
       convention: "light-markers",
@@ -248,10 +282,11 @@ export function detectForeignConvention(text: string): ConventionDetection | nul
 
 export function convertForeignConvention(text: string, convention: ForeignConvention): string {
   if (convention === "legacy-markers") {
-    return convertLegacyMarkers(text);
+    return restoreLineEndings(convertLegacyMarkers(text), text);
   }
-  const { lines, crlf, noFinalNewline } = normalizeLines(text);
+  const normalized = normalizeLines(text);
+  const { lines } = normalized;
   const result =
     convention === "databricks" ? convertDatabricksBody(lines.slice(1)) : convertLightBody(lines);
-  return denormalizeLines(result.lines, crlf, noFinalNewline);
+  return restoreLineEndings(denormalizeLines(result.lines, normalized), text);
 }

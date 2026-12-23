@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { convertForeignConvention, detectForeignConvention } from "../../src/core/index.js";
+import { convertForeignConvention, detectForeignConvention, parsePercent, sourceToLines } from "../../src/core/index.js";
 
 describe("detectForeignConvention", () => {
   it("returns null for plain percent files", () => {
@@ -85,8 +85,8 @@ describe("convertForeignConvention: databricks", () => {
         "",
         "# %% [markdown]",
         "",
-        "# Title",
-        "Some text",
+        "# # Title",
+        "# Some text",
         "",
         "# %%",
         "",
@@ -125,7 +125,7 @@ describe("convertForeignConvention: light-markers", () => {
     );
     const out = convertForeignConvention(text, "light-markers");
     expect(out).toBe(
-      ["import numpy as np", "", "# %%", "alpha = 0.5", "# %%", "", "print(alpha)", ""].join("\n"),
+      ["import numpy as np", "", '# %% tags=["parameters"]', "alpha = 0.5", "# %%", "", "print(alpha)", ""].join("\n"),
     );
   });
 
@@ -138,5 +138,52 @@ describe("convertForeignConvention: light-markers", () => {
   it("leaves blank-line-inferred boundaries alone (no # + present)", () => {
     const text = ["a = 1", "", "b = 2", ""].join("\n");
     expect(detectForeignConvention(text)).toBeNull();
+  });
+});
+
+describe("convertForeignConvention keeps the user's text", () => {
+  it("keeps Databricks text on the %md line itself, and heading marks", () => {
+    const text = [
+      "# Databricks notebook source",
+      "# MAGIC %md ## Load the data",
+      "# MAGIC",
+      "# MAGIC # Second heading",
+      "",
+      "# COMMAND ----------",
+      "",
+      "x = 1",
+      "",
+    ].join("\n");
+    const out = convertForeignConvention(text, "databricks");
+    expect(out).toBe(
+      ["# %% [markdown]", "# ## Load the data", "#", "# # Second heading", "", "# %%", "", "x = 1", ""].join("\n"),
+    );
+    expect(sourceToLines(parsePercent(out).cells[0]!.source)).toEqual(["## Load the data", "", "# Second heading"]);
+  });
+
+  it("keeps the title and metadata of a light marker", () => {
+    const text = ['# + My title [markdown] {"a": 1}', "# text", "# -", "# + add things up", "x = 1", ""].join("\n");
+    expect(convertForeignConvention(text, "light-markers")).toBe(
+      ['# %% My title [markdown] {"a": 1}', "# text", "# %% add things up", "x = 1", ""].join("\n"),
+    );
+  });
+
+  it.each([
+    ["an indented comment", "def f():\n    # + add the values\n    return 1\n"],
+    ["a table border", "# +-----+\n# | a |\n# +-----+\nx = 1\n"],
+    ["text inside a string", 's = """\n# + not a marker\n# -\n"""\n'],
+  ])("does not take %s for a light marker", (_name, text) => {
+    expect(detectForeignConvention(text)).toBeNull();
+    const withMarker = text + "# +\ny = 2\n";
+    expect(convertForeignConvention(withMarker, "light-markers")).toBe(text + "# %%\ny = 2\n");
+  });
+
+  it("keeps a byte order mark and mixed line endings", () => {
+    expect(convertForeignConvention("\uFEFF# +\r\nx = 1\ny = 2\r\n", "light-markers")).toBe(
+      "\uFEFF# %%\r\nx = 1\ny = 2\r\n",
+    );
+    expect(convertForeignConvention("\uFEFF# In[1]:\r\nx = 1\ny = 2\r\n", "legacy-markers")).toBe(
+      "\uFEFF# %%\r\nx = 1\ny = 2\r\n",
+    );
   });
 });

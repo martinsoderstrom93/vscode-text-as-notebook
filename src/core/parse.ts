@@ -82,6 +82,10 @@ function extractTripleQuote(
 export function parsePercent(text: string): Notebook {
   const stash: NotebookStash = {};
 
+  if (text.startsWith("\uFEFF")) {
+    stash.bom = true;
+    text = text.slice(1);
+  }
   // Line-ending style: normalize to \n internally, restore on serialize.
   if (text.includes("\r\n")) {
     stash.crlf = true;

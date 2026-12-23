@@ -200,6 +200,7 @@ export function serializeMarkdown(
 ): string {
   const stash = notebook.metadata?.text_as_notebook ?? {};
   const eol = stash.crlf ? "\r\n" : "\n";
+  const bom = stash.bom ? "\uFEFF" : "";
   const allCells = notebook.cells ?? [];
 
   const meta = (notebook.metadata ?? {}) as Record<string, unknown>;
@@ -208,7 +209,10 @@ export function serializeMarkdown(
   // Header: reproduce the verbatim stash (reassembling only an edited raw cell
   // or a changed kernel), or synthesize one for a fresh/converted notebook.
   const header: string[] = [];
-  const headerCell = allCells.find((c) => c.metadata?.text_as_notebook?.from_header);
+  // (only the first such cell: a pasted copy is written like any other raw cell)
+  const headerCell = stash.header
+    ? allCells.find((c) => c.metadata?.text_as_notebook?.from_header)
+    : undefined;
   if (stash.header) {
     const editedRawCell =
       headerCell && !headerCellUnchanged(headerCell) ? sourceToLines(headerCell.source) : null;
@@ -221,7 +225,7 @@ export function serializeMarkdown(
     }
   }
 
-  const cells = allCells.filter((c) => !c.metadata?.text_as_notebook?.from_header);
+  const cells = allCells.filter((c) => c !== headerCell);
   const exported = cells.map((cell) => new MarkdownCellExporter(cell, defaultLanguage).export());
 
   // Blank-line accounting, mirroring jupytext's reversed concatenation.
@@ -266,11 +270,11 @@ export function serializeMarkdown(
 
   const all = [...headerLines, ...lines];
   if (all.length === 0) {
-    return "";
+    return bom;
   }
   let result = all.join(eol);
   if (stash.no_final_newline && result.endsWith(eol)) {
     result = result.slice(0, -eol.length);
   }
-  return result;
+  return bom + result;
 }

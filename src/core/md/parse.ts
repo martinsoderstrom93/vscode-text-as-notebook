@@ -69,7 +69,7 @@ class MarkdownCellReader {
 
   /** Read one cell from `lines`; return the cell and the index of the next. */
   read(lines: string[]): ReadResult {
-    this.metadataAndLanguageFromOptionLine(lines[0]!);
+    this.metadataAndLanguageFromOptionLine(lines);
     if (this.metadata && "language" in this.metadata) {
       this.language = this.metadata["language"] as string;
       delete this.metadata["language"];
@@ -97,13 +97,17 @@ class MarkdownCellReader {
     return { cell, pos: posNextCell };
   }
 
-  private metadataAndLanguageFromOptionLine(line: string): void {
+  private metadataAndLanguageFromOptionLine(lines: string[]): void {
+    const line = lines[0]!;
     const region = START_REGION_RE.exec(line);
-    if (region) {
+    const endRegionRe = new RegExp("^<!--\\s*#end" + region?.[1] + "\\s*-->\\s*$");
+    // Unlike jupytext, a region that is never closed is ordinary text: jupytext
+    // treats the rest of the file as the region and then drops its first line.
+    if (region && lines.some((l) => endRegionRe.test(l))) {
       this.inRegion = true;
       const regionName = region[1]!;
       const rest = region[2]!;
-      this.endRegionRe = new RegExp("^<!--\\s*#end" + regionName + "\\s*-->\\s*$");
+      this.endRegionRe = endRegionRe;
       const [title, metadata] = textToMetadata(rest, true);
       this.metadata = metadata;
       this.cellType = regionName === "raw" ? "raw" : "markdown";
@@ -235,7 +239,7 @@ class MarkdownCellReader {
           continue;
         }
 
-        if (START_REGION_RE.test(line)) {
+        if (i > 0 && START_REGION_RE.test(line)) {
           return i > 1 && prevBlank ? [i - 1, i, false] : [i, i, false];
         }
 
@@ -414,6 +418,10 @@ function sourceLines(source: string | string[]): string[] {
 export function parseMarkdown(text: string): Notebook {
   const stash: NotebookStash = {};
 
+  if (text.startsWith("\uFEFF")) {
+    stash.bom = true;
+    text = text.slice(1);
+  }
   if (text.includes("\r\n")) {
     stash.crlf = true;
     text = text.replaceAll("\r\n", "\n");

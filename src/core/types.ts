@@ -52,6 +52,8 @@ export interface NotebookStash {
   header?: string[];
   /** Blank lines between the header (or file start) and the first cell. */
   header_blank_lines?: number;
+  /** Present (true) when the source file started with a UTF-8 byte order mark. */
+  bom?: boolean;
   /** Present (true) when the source file used CRLF line endings. */
   crlf?: boolean;
   /** Present (true) when the source file did not end with a newline. */
