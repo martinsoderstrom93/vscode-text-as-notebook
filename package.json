@@ -2,7 +2,7 @@
   "name": "vscode-text-as-notebook",
   "displayName": "Text as Notebook",
   "description": "Open percent-format text files (# %% cells) and jupytext-Markdown .md files as native notebooks with real kernels. The file on disk stays plain text.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "martinsoderstrom",
   "private": true,
   "license": "MIT",
