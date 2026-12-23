@@ -13,7 +13,6 @@ import {
   pynbUriFor,
   readDisk,
   waitFor,
-  withStubbedWindow,
   writeFile,
 } from "./helpers.js";
 
@@ -62,12 +61,9 @@ describe("rename / delete of the backing file", () => {
     assert.ok(hasTabFor(pynbUri), "notebook tab was auto-closed on delete (should orphan instead)");
   });
 
-  // A rename of the
-  // backing .py while the notebook has unsaved edits pops a "Move to new
-  // location" toast; taking it carries the *edited* model to the new path (not
-  // the stale pre-edit disk bytes) and removes the transient old file. The
-  // non-modal toast is driven by stubbing showWarningMessage.
-  it("dirty rename: Move to new location lands the edits at the new path", async () => {
+  // A notebook with unsaved edits follows its file without a question, and
+  // without writing anything to disk.
+  it("dirty rename: the edits follow the file and stay unsaved", async () => {
     const { fileUri, pynbUri } = writeFile(dir, "dirty-old.py", "# %%\nprint(1)\n");
     await openAsNotebook(fileUri);
     const nb = await waitFor(() => notebookDocFor(pynbUri), "notebook to open");
@@ -75,6 +71,7 @@ describe("rename / delete of the backing file", () => {
     // Dirty the live model with a recognizable cell so we can prove *edited*
     // content (not the on-disk bytes) followed the file to the new path.
     const added = new vscode.NotebookCellData(vscode.NotebookCellKind.Code, 'print("moved-edit")', "python");
+    added.outputs = [new vscode.NotebookCellOutput([vscode.NotebookCellOutputItem.text("an output")])];
     const dirtyEdit = new vscode.WorkspaceEdit();
     dirtyEdit.set(nb.uri, [vscode.NotebookEdit.insertCells(nb.cellCount, [added])]);
     assert.ok(await vscode.workspace.applyEdit(dirtyEdit), "failed to dirty the notebook");
@@ -83,24 +80,21 @@ describe("rename / delete of the backing file", () => {
     const newFileUri = vscode.Uri.file(path.join(dir, "dirty-new.py"));
     const newPynbUri = pynbUriFor(newFileUri);
 
-    // Keep the stub installed while the (fire-and-forget) rename handler runs.
-    await withStubbedWindow(
-      "showWarningMessage",
-      (async () => "Move to new location") as typeof vscode.window.showWarningMessage,
-      async () => {
-        const renameEdit = new vscode.WorkspaceEdit();
-        renameEdit.renameFile(fileUri, newFileUri);
-        assert.ok(await vscode.workspace.applyEdit(renameEdit), "rename edit was not applied");
+    const renameEdit = new vscode.WorkspaceEdit();
+    renameEdit.renameFile(fileUri, newFileUri);
+    assert.ok(await vscode.workspace.applyEdit(renameEdit), "rename edit was not applied");
 
-        await waitFor(
-          () => fs.existsSync(newFileUri.fsPath) && readDisk(newFileUri.fsPath).includes("moved-edit"),
-          "edited content to land at the new path",
-        );
-        await waitFor(() => notebookDocFor(newPynbUri), "notebook to reopen at the new path");
-      },
-    );
+    const moved = await waitFor(() => notebookDocFor(newPynbUri), "notebook to reopen at the new path");
+    await waitFor(() => !hasTabFor(pynbUri), "the old tab to close");
+    assert.ok(moved.getCells().some((cell) => cell.document.getText().includes("moved-edit")), "the edit was lost");
+    const output = moved.getCells().flatMap((cell) => cell.outputs)[0]?.items[0];
+    assert.strictEqual(output && Buffer.from(output.data).toString(), "an output", "the output was lost");
+    assert.strictEqual(moved.isDirty, true, "the edit should still be unsaved");
+    assert.strictEqual(readDisk(newFileUri.fsPath), "# %%\nprint(1)\n", "nothing should be written before a save");
+    assert.ok(!fs.existsSync(fileUri.fsPath), "the old file came back");
 
-    await waitFor(() => !fs.existsSync(fileUri.fsPath), "transient old file to be removed");
+    assert.ok(await moved.save(), "save failed");
+    assert.ok(readDisk(newFileUri.fsPath).includes("moved-edit"));
   });
 
   // Renaming a

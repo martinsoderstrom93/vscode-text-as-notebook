@@ -144,57 +144,59 @@ describe("file safety", () => {
     assert.deepStrictEqual(files(), { "gone/nb.py": "# %%\nx = 2\n" });
   });
 
-  describe("moving unsaved edits after a rename", () => {
-    /** Rename, let `meanwhile` run while the prompt is up, then accept it. */
-    async function renameAndMove(from: vscode.Uri, to: string, meanwhile: () => void): Promise<string[]> {
-      let finished = false;
-      return errorsDuring(() =>
-        withStubbedWindow(
-          "showWarningMessage",
-          (async () => {
-            meanwhile();
-            setTimeout(() => (finished = true), 1500);
-            return "Move to new location";
-          }) as unknown as typeof vscode.window.showWarningMessage,
-          async () => {
-            const edit = new vscode.WorkspaceEdit();
-            edit.renameFile(from, vscode.Uri.file(path.join(dir, to)));
-            assert.ok(await vscode.workspace.applyEdit(edit));
-            await waitFor(() => finished, "the move to finish");
-          },
-        ),
-      );
-    }
-
-    it("leaves the moved file alone if it was edited in the meantime", async () => {
-      const { fileUri, doc } = await open("old.py", "# %%\nx = 1\n");
-      await setCellText(doc, 0, "x = 'notebook edit'");
-      const errors = await renameAndMove(fileUri, "new.py", () => writeFile(dir, "new.py", "# %%\nx = 'newer'\n"));
-      assert.deepStrictEqual(files(), { "new.py": "# %%\nx = 'newer'\n" });
-      assert.match(errors[0] ?? "", /changed since it was moved/);
-      assert.ok(doc.isDirty, "the unsaved edits were dropped");
-    });
-
-    it("leaves another file that took the old name alone", async () => {
-      const { fileUri, doc } = await open("old.py", "# %%\nx = 1\n");
-      await setCellText(doc, 0, "x = 'notebook edit'");
-      const errors = await renameAndMove(fileUri, "new.py", () => {
-        // An older timestamp, as a moved file has: VS Code sees no conflict.
-        const { fsPath } = writeFile(dir, "old.py", "precious = True\n");
-        fs.utimesSync(fsPath, new Date("2020-01-01"), new Date("2020-01-01"));
+  describe("renaming with unsaved edits", () => {
+    /** Rename, and wait until the edits are at the `arrived` paths. */
+    async function rename(from: string, to: string, arrived: string[]): Promise<string[]> {
+      return errorsDuring(async () => {
+        const edit = new vscode.WorkspaceEdit();
+        edit.renameFile(vscode.Uri.file(path.join(dir, from)), vscode.Uri.file(path.join(dir, to)));
+        assert.ok(await vscode.workspace.applyEdit(edit));
+        for (const name of arrived) await waitFor(() => docAt(name)?.isDirty, `the edits to arrive at ${name}`);
+        await delay(500);
       });
-      assert.deepStrictEqual(files(), { "new.py": "# %%\nx = 1\n", "old.py": "precious = True\n" });
-      assert.match(errors[0] ?? "", /new file at the old location/);
+    }
+    const docAt = (name: string) => notebookDocFor(pynbUriFor(vscode.Uri.file(path.join(dir, name))));
+    const mkdir = (name: string) => fs.mkdirSync(path.join(dir, name));
+
+    it("keeps mixed line endings when they are saved", async () => {
+      const { doc } = await open("old.py", "# %%\r\na = 1\nb = 2\n\n# %%\nx = 1\n");
+      await setCellText(doc, 1, "x = 2");
+      assert.deepStrictEqual(await rename("old.py", "new.py", ["new.py"]), []);
+      assert.ok(await docAt("new.py")!.save());
+      assert.deepStrictEqual(files(), { "new.py": "# %%\r\na = 1\nb = 2\n\n# %%\nx = 2\n" });
     });
 
-    it("works when the folder was renamed", async () => {
-      fs.mkdirSync(path.join(dir, "a"));
-      const { doc } = await open("a/nb.py", "# %%\nx = 1\n");
+    it("moves every notebook in a renamed folder, and leaves no old folder", async () => {
+      mkdir("a");
+      const text = "# %%\nx = 1\n";
+      for (const name of ["one.py", "two.py"]) await setCellText((await open(`a/${name}`, text)).doc, 0, `x = "${name}"`);
+      assert.deepStrictEqual(await rename("a", "b", ["b/one.py", "b/two.py"]), []);
+      assert.deepStrictEqual(files(), { "b/one.py": text, "b/two.py": text });
+      for (const name of ["one.py", "two.py"]) {
+        assert.strictEqual(docAt(`b/${name}`)!.cellAt(0).document.getText(), `x = "${name}"`);
+        assert.ok(!hasTabFor(pynbUriFor(vscode.Uri.file(path.join(dir, "a", name)))), "the old tab is still open");
+      }
+      assert.ok(!fs.existsSync(path.join(dir, "a")), "the old folder came back");
+    });
+
+    it("still moves the others when one file is missing", async () => {
+      mkdir("a");
+      const missing = await open("a/missing.py", "# %%\nx = 1\n");
+      await setCellText(missing.doc, 0, "x = 2");
+      await setCellText((await open("a/nb.py", "# %%\ny = 1\n")).doc, 0, "y = 2");
+      fs.rmSync(missing.fileUri.fsPath);
+      const errors = await rename("a", "b", ["b/nb.py"]);
+      assert.match(errors[0] ?? "", /could not reopen .*missing\.py/);
+      assert.ok(missing.doc.isDirty, "the unsaved edits were dropped");
+    });
+
+    it("refuses to save over an outside edit made after the rename", async () => {
+      const { doc } = await open("old.py", "# %%\nx = 1\n");
       await setCellText(doc, 0, "x = 2");
-      const errors = await renameAndMove(vscode.Uri.file(path.join(dir, "a")), "b", () => {});
-      assert.deepStrictEqual(errors, []);
-      assert.deepStrictEqual(files(), { "b/nb.py": "# %%\nx = 2\n" });
-      assert.ok(!fs.existsSync(path.join(dir, "a")), "the old folder was left behind");
+      assert.deepStrictEqual(await rename("old.py", "new.py", ["new.py"]), []);
+      writeFile(dir, "new.py", "# %%\nx = 'newer'\n");
+      await docAt("new.py")!.save().then(undefined, () => false);
+      assert.deepStrictEqual(files(), { "new.py": "# %%\nx = 'newer'\n" });
     });
   });
 
