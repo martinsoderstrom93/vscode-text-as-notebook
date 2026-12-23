@@ -102,6 +102,16 @@ export async function openAsNotebook(fileUri: vscode.Uri): Promise<void> {
   await vscode.commands.executeCommand("textAsNotebook.openAsNotebook", fileUri);
 }
 
+/** Replace a cell's text through the notebook model, as typing in it would. */
+export async function setCellText(doc: vscode.NotebookDocument, index: number, text: string): Promise<void> {
+  const cell = doc.cellAt(index).document;
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(cell.uri, new vscode.Range(cell.positionAt(0), cell.positionAt(cell.getText().length)), text);
+  if (!(await vscode.workspace.applyEdit(edit))) {
+    throw new Error("cell edit was not applied");
+  }
+}
+
 export async function closeAllEditors(): Promise<void> {
   await vscode.commands.executeCommand("workbench.action.closeAllEditors");
   // Give the workbench a beat to actually retire the tabs before the next test.

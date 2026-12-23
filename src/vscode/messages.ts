@@ -16,6 +16,29 @@ export function basename(uri: vscode.Uri): string {
   return uri.path.split("/").pop() ?? uri.path;
 }
 
+export async function fileExists(uri: vscode.Uri): Promise<boolean> {
+  try {
+    await vscode.workspace.fs.stat(uri);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Prompt before clobbering an existing file. True if it's fine to proceed. */
+export async function confirmOverwrite(target: vscode.Uri): Promise<boolean> {
+  if (!(await fileExists(target))) {
+    return true;
+  }
+  const overwrite = "Overwrite";
+  const choice = await vscode.window.showWarningMessage(
+    `${basename(target)} already exists. Overwrite it?`,
+    { modal: true },
+    overwrite,
+  );
+  return choice === overwrite;
+}
+
 /**
  * A menu- or toolbar-contributed command may be invoked with a first argument
  * that is NOT a `vscode.Uri`: the notebook toolbar passes an editor-context

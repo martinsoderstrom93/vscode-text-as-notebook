@@ -37,9 +37,16 @@ describe("watcher / self-write suppression", () => {
 
     // Overwrite the file directly on disk (bypassing the provider) — a genuine
     // foreign edit the watcher should surface as a reload.
-    writeFile(dir, "external.py", "# %%\nprint(1)\n\n# %%\nprint(2)\n");
+    // VS Code starts the watcher in the background and does not say when it is
+    // ready, so an edit right after opening can go unseen: repeat it until then.
+    const external = "# %%\nprint(1)\n\n# %%\nprint(2)\n";
+    const reloaded = () => doc.cellCount === 2;
+    for (let attempt = 0; attempt < 8 && !reloaded(); attempt++) {
+      writeFile(dir, "external.py", external + "\n".repeat(attempt % 2));
+      await delay(1000);
+    }
 
-    await waitFor(() => doc.cellCount === 2, "notebook to reload with the external second cell");
+    assert.ok(reloaded(), "notebook did not reload with the external second cell");
   });
 
   it("notices external edits to a file whose name contains a glob metacharacter", async () => {

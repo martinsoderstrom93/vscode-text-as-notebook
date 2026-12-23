@@ -24,6 +24,7 @@ import {
 } from "../core/index.js";
 import { basename, errorText, showError } from "./messages.js";
 import { conventionHeadline } from "./foreignConventionText.js";
+import { decodeText, rewriteFile } from "./textFile.js";
 
 /** Whether the open command should proceed to open `source` as a notebook. */
 export type OpenDecision = "open" | "cancel";
@@ -35,9 +36,11 @@ export type OpenDecision = "open" | "cancel";
  * "open" so the user isn't left with nothing (the file is untouched on failure).
  */
 export async function resolveForeignConventionOnOpen(source: vscode.Uri): Promise<OpenDecision> {
+  let bytes: Uint8Array;
   let text: string;
   try {
-    text = new TextDecoder().decode(await vscode.workspace.fs.readFile(source));
+    bytes = await vscode.workspace.fs.readFile(source);
+    text = decodeText(bytes, source);
   } catch {
     // Can't read it here — let the normal open/provider path surface the error.
     return "open";
@@ -71,8 +74,7 @@ export async function resolveForeignConventionOnOpen(source: vscode.Uri): Promis
   }
   if (choice === convert) {
     try {
-      const converted = convertForeignConvention(text, detection.convention);
-      await vscode.workspace.fs.writeFile(source, new TextEncoder().encode(converted));
+      await rewriteFile(source, bytes, convertForeignConvention(text, detection.convention));
     } catch (err) {
       showError(`failed to convert ${source.fsPath}: ${errorText(err)} — opening it unchanged.`);
     }

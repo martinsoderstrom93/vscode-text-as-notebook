@@ -22,9 +22,10 @@
  */
 
 import * as vscode from "vscode";
-import { showError } from "./messages.js";
+import { fileExists, showError } from "./messages.js";
 import { PYNB_SCHEME, toRealUri } from "./percentFs.js";
 import { remapRenamedRealPath } from "./renamePath.js";
+import { bytesEqual } from "./textFile.js";
 
 /** The `pynb:` URI backing a given real fs-path — the inverse of toRealUri. */
 function toPynbUri(realFsPath: string): vscode.Uri {
@@ -56,6 +57,17 @@ async function retargetClean(oldPynb: vscode.Uri, newRealFsPath: string): Promis
   await closeNotebookTab(oldPynb);
 }
 
+/** The folders above `file` that do not exist, innermost first. */
+async function missingFolders(file: vscode.Uri): Promise<vscode.Uri[]> {
+  const missing: vscode.Uri[] = [];
+  let folder = vscode.Uri.joinPath(file, "..");
+  while (folder.path !== "/" && !(await fileExists(folder))) {
+    missing.push(folder);
+    folder = vscode.Uri.joinPath(folder, "..");
+  }
+  return missing;
+}
+
 async function retargetDirty(
   nb: vscode.NotebookDocument,
   oldRealFsPath: string,
@@ -63,6 +75,9 @@ async function retargetDirty(
 ): Promise<void> {
   const oldName = oldRealFsPath.split(/[/\\]/).pop() ?? oldRealFsPath;
   const newName = newRealFsPath.split(/[/\\]/).pop() ?? newRealFsPath;
+  const oldReal = vscode.Uri.file(oldRealFsPath);
+  const newReal = vscode.Uri.file(newRealFsPath);
+  const movedBytes = await vscode.workspace.fs.readFile(newReal);
   const choice = await vscode.window.showWarningMessage(
     `Text as Notebook: "${oldName}" was moved to "${newName}", but has unsaved changes. ` +
       "Move your unsaved edits to the new location?",
@@ -71,9 +86,16 @@ async function retargetDirty(
   );
   if (choice !== "Move to new location") return; // leave the tab orphaned; edits stay safe in memory.
 
-  const oldReal = vscode.Uri.file(oldRealFsPath);
-  const newReal = vscode.Uri.file(newRealFsPath);
   try {
+    // The prompt can stay open for a long time. Whatever has appeared at either
+    // path since the rename is not ours to overwrite or delete.
+    if (await fileExists(oldReal)) {
+      throw new Error("there is a new file at the old location");
+    }
+    if (!bytesEqual(await vscode.workspace.fs.readFile(newReal), movedBytes)) {
+      throw new Error(`"${newName}" has been changed since it was moved`);
+    }
+    const createdFolders = await missingFolders(oldReal);
     // Persist the live edits through the real serializer + our transcoder.
     // Because writeFile is deliberately dumb about a missing .py, this recreates
     // the file at the *old* path with the edited content.
@@ -87,6 +109,13 @@ async function retargetDirty(
     await openNotebook(toPynbUri(newRealFsPath));
     await vscode.workspace.fs.delete(oldReal, { useTrash: false });
     await closeNotebookTab(nb.uri);
+    try {
+      for (const folder of createdFolders) {
+        await vscode.workspace.fs.delete(folder, { recursive: false, useTrash: false });
+      }
+    } catch {
+      // Something else is in the folder by now, so it stays.
+    }
   } catch (err) {
     showError(
       `failed to move "${oldName}" to "${newName}": ${

@@ -19,7 +19,8 @@
  */
 
 import * as vscode from "vscode";
-import { parseTextNotebook, serializeTextNotebook, type Notebook } from "../core/index.js";
+import { parseTextNotebook, restoreLineEndings, serializeTextNotebook, type Notebook } from "../core/index.js";
+import { bytesEqual, decodeText } from "./textFile.js";
 
 export const PYNB_SCHEME = "pynb";
 
@@ -35,14 +36,6 @@ function errorText(err: unknown): string {
 /** How long after our own writeFile a matching disk `Changed` counts as our
  *  own echo rather than a genuine external edit. */
 const SELF_WRITE_ECHO_WINDOW_MS = 2000;
-
-function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-}
 
 export class PercentNotebookFs implements vscode.FileSystemProvider {
   private readonly changeEmitter = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
@@ -112,7 +105,7 @@ export class PercentNotebookFs implements vscode.FileSystemProvider {
     const real = toRealUri(uri);
     const bytes = await vscode.workspace.fs.readFile(real);
     try {
-      const notebook = parseTextNotebook(new TextDecoder().decode(bytes), real.path);
+      const notebook = parseTextNotebook(decodeText(bytes, real), real.path);
       return new TextEncoder().encode(JSON.stringify(notebook));
     } catch (err) {
       void vscode.window.showErrorMessage(
@@ -132,6 +125,9 @@ export class PercentNotebookFs implements vscode.FileSystemProvider {
     try {
       const notebook = JSON.parse(new TextDecoder().decode(content)) as Notebook;
       text = serializeTextNotebook(notebook, real.path);
+      if (notebook.metadata.text_as_notebook?.crlf) {
+        text = restoreLineEndings(text, await this.currentText(real));
+      }
     } catch (err) {
       void vscode.window.showErrorMessage(
         `Text as Notebook: failed to convert notebook back to text for ${real.fsPath}: ${errorText(err)}`,
@@ -149,14 +145,24 @@ export class PercentNotebookFs implements vscode.FileSystemProvider {
     await vscode.workspace.fs.writeFile(real, encoded);
   }
 
+  /** The file's text before a save, or "" when it is gone or unreadable. */
+  private async currentText(real: vscode.Uri): Promise<string> {
+    try {
+      return decodeText(await vscode.workspace.fs.readFile(real), real);
+    } catch {
+      return "";
+    }
+  }
+
   // The pynb: namespace holds exactly the files that exist as .py on disk;
-  // it is not browsable and supports no structural operations.
+  // it is not browsable and supports no structural operations, except that
+  // saving a notebook whose folder is gone must be able to bring it back.
   readDirectory(_uri: vscode.Uri): [string, vscode.FileType][] {
     return [];
   }
 
-  createDirectory(uri: vscode.Uri): void {
-    throw vscode.FileSystemError.NoPermissions(uri);
+  createDirectory(uri: vscode.Uri): Thenable<void> {
+    return vscode.workspace.fs.createDirectory(toRealUri(uri));
   }
 
   delete(uri: vscode.Uri): void {

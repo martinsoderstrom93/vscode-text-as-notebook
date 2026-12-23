@@ -33,7 +33,9 @@ import {
   type Notebook,
 } from "../core/index.js";
 import { describeDetection } from "./foreignConventionText.js";
-import { basename, commandArgUri, errorText, showError } from "./messages.js";
+import { basename, commandArgUri, confirmOverwrite, errorText, showError } from "./messages.js";
+import { PYNB_SCHEME } from "./percentFs.js";
+import { decodeText, rewriteFile } from "./textFile.js";
 
 /** Swap a URI's extension, e.g. `/a/b.py` -> `/a/b.ipynb`. Operates on the
  * URI's (always forward-slash) `path`, not the platform `fsPath`, matching
@@ -42,27 +44,28 @@ function withExtension(uri: vscode.Uri, ext: string): vscode.Uri {
   return uri.with({ path: uri.path.replace(/\.[^./]*$/, "") + ext });
 }
 
-async function fileExists(uri: vscode.Uri): Promise<boolean> {
-  try {
-    await vscode.workspace.fs.stat(uri);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Prompt before clobbering an existing file. True if it's fine to proceed. */
-async function confirmOverwrite(target: vscode.Uri): Promise<boolean> {
-  if (!(await fileExists(target))) {
-    return true;
-  }
-  const overwrite = "Overwrite";
-  const choice = await vscode.window.showWarningMessage(
-    `${basename(target)} already exists. Overwrite it?`,
-    { modal: true },
-    overwrite,
+/**
+ * Conversions read the file on disk, so unsaved edits would silently be left
+ * out. If an open editor for `source` has any, ask to save first. False if the
+ * user declined or the save failed.
+ */
+async function saveBeforeConverting(source: vscode.Uri): Promise<boolean> {
+  const keys = [source.toString(), source.with({ scheme: PYNB_SCHEME }).toString()];
+  const dirty = [...vscode.workspace.textDocuments, ...vscode.workspace.notebookDocuments].filter(
+    (doc) => doc.isDirty && keys.includes(doc.uri.toString()),
   );
-  return choice === overwrite;
+  for (const doc of dirty) {
+    const saveAndConvert = "Save and Convert";
+    const choice = await vscode.window.showWarningMessage(
+      `${basename(source)} has unsaved changes. Save before converting?`,
+      { modal: true },
+      saveAndConvert,
+    );
+    if (choice !== saveAndConvert || !(await doc.save())) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** The .py -> .ipynb source, from an explorer/context click or the active editor. */
@@ -94,6 +97,10 @@ async function convertToIpynb(uri?: vscode.Uri): Promise<void> {
     return;
   }
 
+  if (!(await saveBeforeConverting(source))) {
+    return;
+  }
+
   const target = withExtension(source, ".ipynb");
   if (!(await confirmOverwrite(target))) {
     return;
@@ -101,7 +108,7 @@ async function convertToIpynb(uri?: vscode.Uri): Promise<void> {
 
   let bytes: Uint8Array;
   try {
-    const text = new TextDecoder().decode(await vscode.workspace.fs.readFile(source));
+    const text = decodeText(await vscode.workspace.fs.readFile(source), source);
     const notebook = toPortableNotebook(parseTextNotebook(text, source.path));
     bytes = new TextEncoder().encode(JSON.stringify(notebook, null, 1) + "\n");
   } catch (err) {
@@ -138,17 +145,8 @@ async function convertIpynbToTextScript(
     return undefined;
   }
 
-  const openDoc = vscode.workspace.notebookDocuments.find((doc) => doc.uri.toString() === source.toString());
-  if (openDoc?.isDirty) {
-    const saveAndConvert = "Save and Convert";
-    const choice = await vscode.window.showWarningMessage(
-      `${basename(source)} has unsaved changes. Save before converting?`,
-      { modal: true },
-      saveAndConvert,
-    );
-    if (choice !== saveAndConvert || !(await openDoc.save())) {
-      return undefined;
-    }
+  if (!(await saveBeforeConverting(source))) {
+    return undefined;
   }
 
   const convert = "Convert";
@@ -168,7 +166,7 @@ async function convertIpynbToTextScript(
 
   let text: string;
   try {
-    const raw: unknown = JSON.parse(new TextDecoder().decode(await vscode.workspace.fs.readFile(source)));
+    const raw: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await vscode.workspace.fs.readFile(source)));
     const reason = validateNbformatJson(raw);
     if (reason !== null) {
       throw new Error(reason);
@@ -243,22 +241,15 @@ async function convertToPercentMarkers(uri?: vscode.Uri): Promise<void> {
     return;
   }
 
-  const openDoc = vscode.workspace.textDocuments.find((doc) => doc.uri.toString() === source.toString());
-  if (openDoc?.isDirty) {
-    const saveAndConvert = "Save and Convert";
-    const choice = await vscode.window.showWarningMessage(
-      `${basename(source)} has unsaved changes. Save before converting?`,
-      { modal: true },
-      saveAndConvert,
-    );
-    if (choice !== saveAndConvert || !(await openDoc.save())) {
-      return;
-    }
+  if (!(await saveBeforeConverting(source))) {
+    return;
   }
 
+  let bytes: Uint8Array;
   let text: string;
   try {
-    text = new TextDecoder().decode(await vscode.workspace.fs.readFile(source));
+    bytes = await vscode.workspace.fs.readFile(source);
+    text = decodeText(bytes, source);
   } catch (err) {
     showError(`failed to read ${source.fsPath}: ${errorText(err)}`);
     return;
@@ -287,15 +278,13 @@ async function convertToPercentMarkers(uri?: vscode.Uri): Promise<void> {
     return;
   }
 
-  let converted: string;
   try {
-    converted = convertForeignConvention(text, detection.convention);
+    await rewriteFile(source, bytes, convertForeignConvention(text, detection.convention));
   } catch (err) {
     showError(`failed to convert ${source.fsPath}: ${errorText(err)}`);
     return;
   }
 
-  await vscode.workspace.fs.writeFile(source, new TextEncoder().encode(converted));
   const cellWord = detection.cellCount === 1 ? "cell" : "cells";
   void vscode.window.showInformationMessage(
     `Text as Notebook: converted ${basename(source)} to # %% format (${detection.cellCount} ${cellWord}).`,
