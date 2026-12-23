@@ -59,7 +59,10 @@ export class PercentNotebookFs implements vscode.FileSystemProvider {
     const watcher = vscode.workspace.createFileSystemWatcher(
       new vscode.RelativePattern(dir, "*"),
     );
-    const isTarget = (changed: vscode.Uri) => changed.fsPath === real.fsPath;
+    // VS Code matches the pattern against the path alone, so the events fired below
+    // for the pynb: file arrive here too. Without the scheme they would loop forever.
+    const isTarget = (changed: vscode.Uri) =>
+      changed.scheme === real.scheme && changed.fsPath === real.fsPath;
     const fire = (type: vscode.FileChangeType) => (changed: vscode.Uri) => {
       if (isTarget(changed)) this.changeEmitter.fire([{ type, uri }]);
     };

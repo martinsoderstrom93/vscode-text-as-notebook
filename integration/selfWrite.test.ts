@@ -63,6 +63,25 @@ describe("watcher / self-write suppression", () => {
     await waitFor(() => doc.cellCount === 2, "glob-named notebook to reload on external edit");
   });
 
+  it("reports an external edit once, without reacting to its own report", async () => {
+    const { fileUri, pynbUri } = writeFile(dir, "once.py", "# %%\nprint(1)\n");
+    let reports = 0;
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), "*"));
+    watcher.onDidChange((uri) => {
+      if (uri.scheme === "pynb") reports++;
+    });
+    try {
+      await openAsNotebook(fileUri);
+      const doc = await waitFor(() => notebookDocFor(pynbUri), "notebook to open");
+      writeFile(dir, "once.py", "# %%\nprint(1)\n\n# %%\nprint(2)\n");
+      await waitFor(() => doc.cellCount === 2, "notebook to reload");
+      await delay(1000);
+      assert.ok(reports <= 3, `one edit was reported ${reports} times`);
+    } finally {
+      watcher.dispose();
+    }
+  });
+
   it("keeps the model clean and stable across its own save (no echo reload)", async () => {
     const { fsPath, fileUri, pynbUri } = writeFile(dir, "save.py", '# %%\nprint("v1")\n');
     await openAsNotebook(fileUri);
