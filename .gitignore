@@ -13,3 +13,11 @@ out/
 # Python bytecode cache (from the kernel arm)
 __pycache__/
 *.pyc
+
+# Packaged extension files
+*.vsix
+
+# Local links to notes kept outside this repository. They must stay ignored.
+/planning
+/backlog
+/.claude

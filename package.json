@@ -205,7 +205,9 @@
     "clean:integration": "node -e \"require('node:fs').rmSync('out',{recursive:true,force:true})\"",
     "test:integration": "npm run build && npm run clean:integration && tsc -p tsconfig.integration.json && vscode-test",
     "test:integration:kernel": "npm run build && npm run clean:integration && tsc -p tsconfig.integration.json && vscode-test --config .vscode-test.kernel.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:public": "node tools/check-public.mjs && npm run --silent check:package",
+    "check:package": "npm run --silent build && npx --yes @vscode/vsce@3 ls --no-dependencies | node tools/check-public.mjs --package-list"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
