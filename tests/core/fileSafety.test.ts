@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTextNotebook, restoreLineEndings, serializeTextNotebook, type Notebook } from "../../src/core/index.js";
+import { parseTextNotebook, restoreLineEndings, serializeTextNotebook, sourceToLines, type Notebook } from "../../src/core/index.js";
 
 const roundTrip = (text: string, path: string) => serializeTextNotebook(parseTextNotebook(text, path), path);
 
@@ -65,18 +65,49 @@ describe("a copied header cell", () => {
   });
 });
 
-describe("malformed Markdown keeps every line", () => {
-  it.each([
-    "<!-- #region -->\ntext\n",
-    "intro\n\n<!-- #region -->\n\n# head\n\ntext\n",
-    "<!-- #region A -->\ntext\n\n```python\nx = 1\n```\n",
-  ])("leaves a file with an unclosed region unchanged: %j", (text) => {
+describe("cells that were not edited", () => {
+  const MD = [
+    ["an unclosed region", "<!-- #region -->\ntext\n\n\nmore\n"],
+    ["a region inside an unclosed one", "<!-- #region -->\n<!-- #raw -->\nnotes\n<!-- #endregion -->\n\nmore\n"],
+    ["a region without a title", "Intro\n\n<!-- #region -->\nfolded\n<!-- #endregion -->\n\nmore\n"],
+    ["a region title that would be escaped", 'a\n\n<!-- #region title="Räkna.py" -->\nb\n<!-- #endregion -->\n'],
+    ["an upper-case language", "```python\nx = 1\n```\n\n```SQL\nselect 1\n```\n"],
+  ];
+  const PY = [
+    ["code under a Markdown marker", "# %% [markdown]\n# # Title\n\nimport os\nprint(os.name)\n\n# %%\nx = 1\n"],
+    ["code under a raw marker", "# %% [raw]\nimport os\n\n# %%\nx = 1\n"],
+    ["unusual comment spacing", "# %% [markdown]\n#Title\n#\n#   text\n\n# %%\nx = 1\n"],
+  ];
+
+  describe.each([...MD.map((c) => [...c, "a.md"]), ...PY.map((c) => [...c, "a.py"])])("%s", (_, text, path) => {
+    it("is written back as it was", () => {
+      expect(roundTrip(text!, path!)).toBe(text);
+    });
+
+    it("stays the same when a cell is added after it", () => {
+      const notebook = parseTextNotebook(text!, path!);
+      const cells = notebook.cells.length;
+      const added = path === "a.md" ? "```python\nnew = 1\n```\n" : "# %%\nnew = 1\n";
+      notebook.cells.push(parseTextNotebook(added, path!).cells[0]!);
+      const reopened = parseTextNotebook(serializeTextNotebook(notebook, path!), path!);
+      expect(reopened.cells).toHaveLength(cells + 1);
+      expect(sourceToLines(reopened.cells[cells]!.source)).toEqual(["new = 1"]);
+    });
+  });
+
+  // Not in the list above: like jupytext, a cell added after the stray ``` joins its text.
+  it("keep every line when a code block is not closed before the next one", () => {
+    const text = "```python\nx = 1\n\n```bash\nls\n```\n";
     expect(roundTrip(text, "a.md")).toBe(text);
   });
 
-  it("keeps the opening line of a block that follows an unclosed one", () => {
-    const out = roundTrip("```python\nx = 1\n\n```bash\nls\n```\n", "a.md");
-    expect(out).toContain("```bash\n");
-    expect(roundTrip(out, "a.md")).toBe(out);
+  it("does not bring back the old text of a cell that was edited", () => {
+    const notebook = parseTextNotebook(PY[0]![1]!, "a.py");
+    notebook.cells[0]!.source = "# New title";
+    expect(serializeTextNotebook(notebook, "a.py")).toBe("# %% [markdown]\n# # New title\n\n# %%\nx = 1\n");
+  });
+
+  it("still comments magics in code", () => {
+    expect(roundTrip("# %%\n%matplotlib inline\n", "a.py")).toBe("# %%\n# %matplotlib inline\n");
   });
 });

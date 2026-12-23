@@ -15,7 +15,7 @@
  * commenting — `extract_content` is the identity for `.md`.
  */
 
-import { isActive, textToMetadata, usualLanguageName } from "../cellMetadata.js";
+import { isActive, JUPYTER_LANGUAGES, textToMetadata, usualLanguageName } from "../cellMetadata.js";
 import { StringParser } from "../stringParser.js";
 import {
   linesToSource,
@@ -32,16 +32,22 @@ import {
   defaultLanguageFromMetadata,
   endCodeRe,
   isJupyterFenceLanguage,
+  mainLanguageFromMetadata,
   matchCodeFence,
   NON_JUPYTER_CODE_RE,
   START_CODE_RE,
   START_REGION_RE,
 } from "./format.js";
 import { parseMarkdownHeader } from "./header.js";
+import { markdownCellText } from "./serialize.js";
 
 /** One cell read from markdown text: the cell and the index of the next line. */
 export interface ReadResult {
   cell: NotebookCell;
+  /** How many lines the cell itself takes up, without the blank lines after it. */
+  length: number;
+  /** A region or code fence that is never closed, so it runs to the end. */
+  unclosed: boolean;
   pos: number;
 }
 
@@ -66,10 +72,12 @@ class MarkdownCellReader {
   private endCodeRe: RegExp = DEFAULT_END_CODE_RE;
   private linesToNextCell = 1;
   private content: string[] = [];
+  private length = 0;
+  private unclosed = false;
 
   /** Read one cell from `lines`; return the cell and the index of the next. */
   read(lines: string[]): ReadResult {
-    this.metadataAndLanguageFromOptionLine(lines);
+    this.metadataAndLanguageFromOptionLine(lines[0]!);
     if (this.metadata && "language" in this.metadata) {
       this.language = this.metadata["language"] as string;
       delete this.metadata["language"];
@@ -94,20 +102,16 @@ class MarkdownCellReader {
       cell.outputs = [];
       cell.execution_count = null;
     }
-    return { cell, pos: posNextCell };
+    return { cell, length: this.length, unclosed: this.unclosed, pos: posNextCell };
   }
 
-  private metadataAndLanguageFromOptionLine(lines: string[]): void {
-    const line = lines[0]!;
+  private metadataAndLanguageFromOptionLine(line: string): void {
     const region = START_REGION_RE.exec(line);
-    const endRegionRe = new RegExp("^<!--\\s*#end" + region?.[1] + "\\s*-->\\s*$");
-    // Unlike jupytext, a region that is never closed is ordinary text: jupytext
-    // treats the rest of the file as the region and then drops its first line.
-    if (region && lines.some((l) => endRegionRe.test(l))) {
+    if (region) {
       this.inRegion = true;
       const regionName = region[1]!;
       const rest = region[2]!;
-      this.endRegionRe = endRegionRe;
+      this.endRegionRe = new RegExp("^<!--\\s*#end" + regionName + "\\s*-->\\s*$");
       const [title, metadata] = textToMetadata(rest, true);
       this.metadata = metadata;
       this.cellType = regionName === "raw" ? "raw" : "markdown";
@@ -195,6 +199,9 @@ class MarkdownCellReader {
       nextCellStart += 2;
     }
 
+    const delimited = this.inRegion || this.cellType !== "markdown";
+    this.length = cellEndMarker + (this.explicitEoc && delimited ? 1 : 0);
+    this.unclosed = delimited && !this.explicitEoc;
     this.linesToNextCell = countLinesToNextCell(
       cellEndMarker,
       nextCellStart,
@@ -239,7 +246,7 @@ class MarkdownCellReader {
           continue;
         }
 
-        if (i > 0 && START_REGION_RE.test(line)) {
+        if (START_REGION_RE.test(line)) {
           return i > 1 && prevBlank ? [i - 1, i, false] : [i, i, false];
         }
 
@@ -382,7 +389,7 @@ function setMainAndCellLanguage(metadata: NotebookMetadata, cells: NotebookCell[
     if (usualLanguageName(language) === mainLanguage) {
       continue;
     }
-    if (isJupyterFenceLanguage(language)) {
+    if (JUPYTER_LANGUAGES.has(language)) {
       delete meta["language"];
       const magic = mainLanguage === "csharp" ? "#!" : "%%";
       const magicArgs = meta["magic_args"];
@@ -436,6 +443,7 @@ export function parseMarkdown(text: string): Notebook {
   }
 
   const cells: NotebookCell[] = [];
+  const originals: { original: string; unclosed?: boolean }[] = [];
   const metadata: NotebookMetadata = {};
 
   const header = parseMarkdownHeader(lines);
@@ -461,8 +469,9 @@ export function parseMarkdown(text: string): Notebook {
   }
 
   while (lines.length > 0) {
-    const { cell, pos } = new MarkdownCellReader().read(lines);
+    const { cell, length, unclosed, pos } = new MarkdownCellReader().read(lines);
     cells.push(cell);
+    originals.push({ original: lines.slice(0, length).join("\n"), ...(unclosed ? { unclosed } : {}) });
     if (pos <= 0) {
       throw new Error("markdown parse stuck at: " + lines.slice(0, 3).join("\\n"));
     }
@@ -470,6 +479,14 @@ export function parseMarkdown(text: string): Notebook {
   }
 
   setMainAndCellLanguage(metadata, cells);
+
+  const language = mainLanguageFromMetadata(metadata);
+  cells.slice(cells.length - originals.length).forEach((cell, i) => {
+    const written = markdownCellText(cell, language).join("\n");
+    if (written !== originals[i]!.original) {
+      cell.metadata.text_as_notebook = { verbatim: { written, ...originals[i]! } };
+    }
+  });
 
   if (Object.keys(stash).length > 0) {
     metadata.text_as_notebook = stash;

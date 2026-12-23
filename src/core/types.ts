@@ -23,6 +23,20 @@ export interface CellStash {
   from_header?: boolean;
   /** The peeled raw cell's source at read time, to detect header edits on write. */
   header_source?: string;
+  /**
+   * The cell's lines on disk, when the serializer would write them differently.
+   * As long as it still produces `written`, the cell has not been edited and
+   * `original` goes back to disk.
+   */
+  verbatim?: {
+    written: string;
+    original: string;
+    /**
+     * `original` opens a region, fence or string that it never closes. It would
+     * swallow any cell after it, so it is only used while the cell is the last one.
+     */
+    unclosed?: boolean;
+  };
 }
 
 export interface CellMetadata {

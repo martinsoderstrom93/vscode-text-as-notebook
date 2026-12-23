@@ -24,6 +24,7 @@
 
 import { cellLanguage, IGNORE_CELL_METADATA, isActive, metadataToText } from "../cellMetadata.js";
 import { findHeaderCell, type SynthesizeHeaderOptions } from "../headerCore.js";
+import { originalLines } from "../serialize.js";
 import { sourceToLines, type Notebook, type NotebookCell } from "../types.js";
 import { mainLanguageFromMetadata, threeBackticksOrMore } from "./format.js";
 import {
@@ -177,6 +178,11 @@ class MarkdownCellExporter {
   }
 }
 
+/** A cell's lines, not considering what they looked like on disk. */
+export function markdownCellText(cell: NotebookCell, defaultLanguage: string): string[] {
+  return new MarkdownCellExporter(cell, defaultLanguage).export().text;
+}
+
 export function serializeMarkdown(
   notebook: Notebook,
   options: SerializeMarkdownOptions = {},
@@ -207,7 +213,10 @@ export function serializeMarkdown(
   }
 
   const cells = allCells.filter((c) => c !== headerCell);
-  const exported = cells.map((cell) => new MarkdownCellExporter(cell, defaultLanguage).export());
+  const exported = cells.map((cell, i) => {
+    const result = new MarkdownCellExporter(cell, defaultLanguage).export();
+    return { ...result, text: originalLines(cell, result.text, i === cells.length - 1) };
+  });
 
   // Blank-line accounting, mirroring jupytext's reversed concatenation.
   let lines: string[] = [];

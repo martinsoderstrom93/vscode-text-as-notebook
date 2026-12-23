@@ -90,9 +90,9 @@ export function serializePercent(notebook: Notebook, options: SerializeOptions =
 
   const cells = allCells.filter((cell) => cell !== headerCell);
   cells.forEach((cell, index) => {
-    out.push(...cellLines(cell, index === 0));
-
     const isLast = index === cells.length - 1;
+    out.push(...originalLines(cell, canonicalCellLines(cell, index === 0), isLast));
+
     const linesToNext = readLinesToNextCell(cell);
     // For the last cell, 1 means "just the final newline" (jupytext semantics).
     const blanks = isLast ? Math.max(0, linesToNext - 1) : Math.max(0, linesToNext);
@@ -180,7 +180,18 @@ function markdownToText(source: string[], cellMarker: unknown): string[] | null 
   return body.join("\n").split("\n");
 }
 
-function cellLines(cell: NotebookCell, isFirst: boolean): string[] {
+/**
+ * The lines to write for a cell: `lines` as serialized, or the ones that were on
+ * disk when the cell is still what it was then.
+ */
+export function originalLines(cell: NotebookCell, lines: string[], isLast: boolean): string[] {
+  const verbatim = cell.metadata?.text_as_notebook?.verbatim;
+  const unchanged = verbatim?.written === lines.join("\n") && (isLast || !verbatim.unclosed);
+  return unchanged ? verbatim.original.split("\n") : lines;
+}
+
+/** A cell's marker and body, not considering what they looked like on disk. */
+export function canonicalCellLines(cell: NotebookCell, isFirst: boolean): string[] {
   const cellStash = cell.metadata?.text_as_notebook ?? {};
   const source = sourceToLines(cell.source);
   const cellType = cell.cell_type;
