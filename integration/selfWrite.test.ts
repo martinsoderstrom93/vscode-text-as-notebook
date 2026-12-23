@@ -47,6 +47,12 @@ describe("watcher / self-write suppression", () => {
     }
 
     assert.ok(reloaded(), "notebook did not reload with the external second cell");
+
+    // The reload must leave the notebook clean, or later outside edits are ignored.
+    await delay(1000);
+    assert.strictEqual(doc.isDirty, false, "reloading marked the notebook as unsaved");
+    writeFile(dir, "external.py", external + "\n# %%\nprint(3)\n");
+    await waitFor(() => doc.cellCount === 3, "second external edit to reload");
   });
 
   it("notices external edits to a file whose name contains a glob metacharacter", async () => {

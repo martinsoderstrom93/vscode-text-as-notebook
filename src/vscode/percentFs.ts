@@ -116,7 +116,9 @@ export class PercentNotebookFs implements vscode.FileSystemProvider {
       if (typeof kernelspec?.language === "string") {
         notebook.metadata["language_info"] ??= { name: kernelspec.language };
       }
-      return new TextEncoder().encode(JSON.stringify(notebook));
+      // In format 4.5, VS Code gives every cell an ID after it reloads the file. That
+      // marks the notebook as unsaved, so it ignores the next edit made outside.
+      return new TextEncoder().encode(JSON.stringify({ ...notebook, nbformat_minor: 4 }));
     } catch (err) {
       void vscode.window.showErrorMessage(
         `Text as Notebook: failed to parse ${real.fsPath} as a text notebook: ${errorText(err)}`,
