@@ -22,7 +22,7 @@
  * `lines_to_next_cell` override when the reader recorded a non-default gap.
  */
 
-import { cellLanguage, isActive, metadataToText } from "../cellMetadata.js";
+import { cellLanguage, IGNORE_CELL_METADATA, isActive, metadataToText } from "../cellMetadata.js";
 import { headerCellUnchanged, type SynthesizeHeaderOptions } from "../headerCore.js";
 import { sourceToLines, type Notebook, type NotebookCell } from "../types.js";
 import { mainLanguageFromMetadata, threeBackticksOrMore } from "./format.js";
@@ -35,24 +35,6 @@ import { readMarkdownCell } from "./parse.js";
 
 /** Options for {@link serializeMarkdown} (parity with percent's serializer). */
 export type SerializeMarkdownOptions = SynthesizeHeaderOptions;
-
-// Cell metadata that must not enter the text option string (jupytext's
-// _IGNORE_CELL_METADATA + our round-trip stash key). metadata_to_text also
-// drops the _JUPYTEXT_CELL_METADATA keys, but we strip them up front too.
-const IGNORE_CELL_METADATA = new Set([
-  "autoscroll",
-  "collapsed",
-  "scrolled",
-  "trusted",
-  "execution",
-  "ExecuteTime",
-  "skipline",
-  "noskipline",
-  "cell_marker",
-  "lines_to_next_cell",
-  "lines_to_end_of_cell_marker",
-  "text_as_notebook",
-]);
 
 /** cell_source: lines with a trailing "" when the source ends in a newline / is empty. */
 function cellSource(cell: NotebookCell): string[] {

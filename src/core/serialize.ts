@@ -27,6 +27,7 @@
 import {
   cellLanguage,
   cellMagicLine,
+  IGNORE_CELL_METADATA,
   isActive,
   isCellMagicLanguage,
   metadataToDoublePercentOptions,
@@ -111,11 +112,11 @@ function commentLines(lines: string[]): string[] {
   return lines.map((line) => (line ? "# " + line : "#"));
 }
 
-/** The jupyter cell metadata, minus our internal round-trip bookkeeping keys. */
+/** The jupyter cell metadata, minus display state and our round-trip bookkeeping. */
 function jupyterMetadata(metadata: CellMetadata | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(metadata ?? {})) {
-    if (key === "text_as_notebook" || key === "lines_to_next_cell" || key === "cell_marker") {
+    if (IGNORE_CELL_METADATA.has(key)) {
       continue;
     }
     out[key] = (metadata as Record<string, unknown>)[key];

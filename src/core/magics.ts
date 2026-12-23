@@ -24,16 +24,19 @@ const LINE_CONTINUATION_RE = /.*\\\s*$/;
 const PYTHON_HELP_OR_BASH_CMD = /^\s*(# |#)*\s*(\?|!)\s*[A-Za-z.~$\\/{}]/;
 
 // A bash command not followed by an equal sign or a parenthesis is a magic command.
+// Unlike jupytext, `ls += [1]` is not one either: it can only be Python.
 const PYTHON_MAGIC_CMD = new RegExp(
   "^(# |#)*(" +
     ["cat", "cd", "cp", "mv", "rm", "rmdir", "mkdir", "copy", "ddir", "echo", "ls", "ldir", "ren"].join("|") +
-    ")($|\\s$|\\s[^=,])",
+    ")($|\\s$|\\s(?!(?:[-+*/%@&|^]|//|\\*\\*|<<|>>)=)[^=,])",
 );
 
 // Python help commands end with ?
 const IPYTHON_MAGIC_HELP = /^\s*(# )*[^\s]*\?\s*$/;
 
-const PYTHON_MAGIC_ASSIGN = /^(# |#)*\s*([a-zA-Z_][a-zA-Z_$0-9]*)\s*=\s*(%|%%|%%%|!)[a-zA-Z](.*)/;
+// Unlike jupytext, this also matches an indented line that is already commented:
+// `    # files = !ls` has to be uncommented again when the file is opened.
+const PYTHON_MAGIC_ASSIGN = /^\s*(# |#)*\s*([a-zA-Z_][a-zA-Z_$0-9]*)\s*=\s*(%|%%|%%%|!)[a-zA-Z](.*)/;
 
 /** Is this line a (possibly escaped) Jupyter magic that should be commented? */
 export function isMagic(line: string, explicitlyCode = true): boolean {
