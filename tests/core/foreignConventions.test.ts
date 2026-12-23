@@ -187,3 +187,23 @@ describe("convertForeignConvention keeps the user's text", () => {
     );
   });
 });
+
+describe("light markers", () => {
+  it("are not looked for in a percent file", () => {
+    expect(detectForeignConvention("# %% [markdown]\n# To buy:\n# + milk\n# + eggs\n")).toBeNull();
+  });
+
+  it("may be followed directly by a type or metadata", () => {
+    expect(convertForeignConvention('# +{"tags": ["a"]}\nx = 1\n# -\n# +[markdown]\n# text\n', "light-markers")).toBe(
+      '# %% {"tags": ["a"]}\nx = 1\n# %% [markdown]\n# text\n',
+    );
+  });
+
+  it("are replaced together with the format named in the header", () => {
+    const header = (name: string, version: string) =>
+      `#!/usr/bin/env python\n# ---\n# jupyter:\n#   jupytext:\n#     text_representation:\n#       extension: .py\n#       format_name: ${name}\n#       format_version: '${version}'\n# ---\n\n`;
+    expect(convertForeignConvention(header("light", "1.5") + "# +\nx = 1\n", "light-markers")).toBe(
+      header("percent", "1.3") + "# %%\nx = 1\n",
+    );
+  });
+});

@@ -27,7 +27,7 @@
  */
 
 import { restoreLineEndings } from "./lineEndings.js";
-import { isLegacyMarker } from "./marker.js";
+import { isCellMarker, isLegacyMarker } from "./marker.js";
 import { parsePercent } from "./parse.js";
 import { serializePercent } from "./serialize.js";
 import { StringParser } from "./stringParser.js";
@@ -47,9 +47,9 @@ const DATABRICKS_SEPARATOR_RE = /^# COMMAND -+\s*$/;
 const DATABRICKS_MAGIC_LANG_RE = /^# MAGIC %([\w-]+)\s*(.*)$/;
 const DATABRICKS_MAGIC_LINE_RE = /^# MAGIC ?(.*)$/;
 
-// Column 0 only, like jupytext, and `+` must stand alone: an indented comment or
-// a `# +-----+` table border is not a marker.
-const LIGHT_START_RE = /^#\s*\+(\s.*)?$/;
+// Column 0 only, like jupytext. Text after `+` needs a space before it unless it is
+// a [type] or {metadata}: a `# +-----+` table border is not a marker.
+const LIGHT_START_RE = /^#\s*\+(\s.*|[[{].*)?$/;
 const LIGHT_END_RE = /^#\s*-\s*$/;
 
 interface NormalizedText {
@@ -192,7 +192,7 @@ function convertLightBody(lines: string[]): LightResult {
     plain = [];
 
     // Both formats share the grammar after the marker: title, [type], metadata.
-    const marker = "# %%" + (LIGHT_START_RE.exec(lines[i]!)![1] ?? "").trimEnd();
+    const marker = `# %% ${(LIGHT_START_RE.exec(lines[i]!)![1] ?? "").trim()}`.trimEnd();
     i++;
     const body: string[] = [];
     while (i < lines.length && markers[i] === null) {
@@ -230,7 +230,25 @@ function convertLightBody(lines: string[]): LightResult {
     cellCount++;
   });
 
-  return { lines: out, cellCount };
+  return { lines: declarePercentFormat(out), cellCount };
+}
+
+/** jupytext believes the format named in the YAML header over the markers. */
+function declarePercentFormat(lines: string[]): string[] {
+  const isFence = (line: string) => /^#\s*---\s*$/.test(line);
+  const open = lines.slice(0, 3).findIndex(isFence);
+  const close = lines.findIndex((line, i) => i > open && (isFence(line) || !line.startsWith("#")));
+  if (open === -1 || close === -1 || !isFence(lines[close]!)) {
+    return lines;
+  }
+  const header = lines.slice(open, close);
+  if (!header.some((line) => /^#\s+format_name: light\s*$/.test(line))) {
+    return lines;
+  }
+  const converted = header.map((line) =>
+    line.replace(/^(#\s+format_name: ).*$/, "$1percent").replace(/^(#\s+format_version: ).*$/, "$1'1.3'"),
+  );
+  return [...lines.slice(0, open), ...converted, ...lines.slice(close)];
 }
 
 function convertLegacyMarkers(text: string): string {
@@ -268,7 +286,8 @@ export function detectForeignConvention(text: string): ConventionDetection | nul
     return { convention: "legacy-markers", cellCount: legacyMarkerCellCount(text), notes: [] };
   }
 
-  if (findLightMarkers(lines).includes("start")) {
+  // Not in a percent file: there, `# + milk` is a list item in a Markdown cell.
+  if (!lines.some(isCellMarker) && findLightMarkers(lines).includes("start")) {
     const result = convertLightBody(lines);
     return {
       convention: "light-markers",
