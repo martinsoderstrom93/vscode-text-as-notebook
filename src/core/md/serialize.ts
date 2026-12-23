@@ -23,13 +23,14 @@
  */
 
 import { cellLanguage, IGNORE_CELL_METADATA, isActive, metadataToText } from "../cellMetadata.js";
-import { headerCellUnchanged, type SynthesizeHeaderOptions } from "../headerCore.js";
+import { findHeaderCell, type SynthesizeHeaderOptions } from "../headerCore.js";
 import { sourceToLines, type Notebook, type NotebookCell } from "../types.js";
 import { mainLanguageFromMetadata, threeBackticksOrMore } from "./format.js";
 import {
   buildMarkdownHeader,
   changedMarkdownJupyterMetadata,
   emitStashedMarkdownHeader,
+  splitMarkdownHeaderInner,
 } from "./header.js";
 import { readMarkdownCell } from "./parse.js";
 
@@ -191,13 +192,11 @@ export function serializeMarkdown(
   // Header: reproduce the verbatim stash (reassembling only an edited raw cell
   // or a changed kernel), or synthesize one for a fresh/converted notebook.
   const header: string[] = [];
-  // (only the first such cell: a pasted copy is written like any other raw cell)
-  const headerCell = stash.header
-    ? allCells.find((c) => c.metadata?.text_as_notebook?.from_header)
-    : undefined;
+  const { cell: headerCell, edited: editedRawCell } = findHeaderCell(
+    allCells,
+    !!stash.header && splitMarkdownHeaderInner(stash.header.slice(1, -1)).nonJupyter.length > 0,
+  );
   if (stash.header) {
-    const editedRawCell =
-      headerCell && !headerCellUnchanged(headerCell) ? sourceToLines(headerCell.source) : null;
     const kernelUpdates = changedMarkdownJupyterMetadata(stash.header, meta);
     header.push(...emitStashedMarkdownHeader(stash.header, editedRawCell, kernelUpdates));
   } else if (options.synthesizeHeader) {

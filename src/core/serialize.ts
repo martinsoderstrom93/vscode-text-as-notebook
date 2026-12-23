@@ -33,8 +33,14 @@ import {
   metadataToDoublePercentOptions,
   sameLanguage,
 } from "./cellMetadata.js";
-import { buildJupyterHeader, changedJupyterMetadata, emitStashedHeader } from "./header.js";
-import { headerCellUnchanged, type SynthesizeHeaderOptions } from "./headerCore.js";
+import {
+  buildJupyterHeader,
+  changedJupyterMetadata,
+  emitStashedHeader,
+  headerRawCellLines,
+  splitStashedHeader,
+} from "./header.js";
+import { findHeaderCell, type SynthesizeHeaderOptions } from "./headerCore.js";
 import { commentMagic } from "./magics.js";
 import { parseMarker, type ParsedMarker } from "./marker.js";
 import { sourceToLines, type CellMetadata, type Notebook, type NotebookCell } from "./types.js";
@@ -53,18 +59,16 @@ export function serializePercent(notebook: Notebook, options: SerializeOptions =
   // H3-4e: the leading raw cell peeled from non-jupyter YAML header content is
   // reproduced by the header, not emitted as a cell. Reproduce the header bytes
   // verbatim when that cell is unchanged; reassemble from it when it was edited.
-  // Only that one cell: copying it to another place or notebook copies its stash
-  // too, and the copy must be written like any other raw cell.
-  const headerCell = stash.header
-    ? allCells.find((c) => c.metadata?.text_as_notebook?.from_header)
-    : undefined;
+  const headerParts = stash.header && splitStashedHeader(stash.header);
+  const { cell: headerCell, edited: editedRawCell } = findHeaderCell(
+    allCells,
+    !!headerParts && headerRawCellLines(headerParts.inner).length > 0,
+  );
   if (stash.header) {
     // Verbatim wins, except where a specific surface of the same header was
     // edited: the peeled raw cell (H3-4e) and/or the surfaced kernel metadata
     // during kernel-metadata write-back. emitStashedHeader reproduces the stash
     // byte-for-byte when neither changed, and surgically rewrites only what did.
-    const editedRawCell =
-      headerCell && !headerCellUnchanged(headerCell) ? sourceToLines(headerCell.source) : null;
     const kernelUpdates = changedJupyterMetadata(
       stash.header,
       (notebook.metadata ?? {}) as Record<string, unknown>,
@@ -79,8 +83,9 @@ export function serializePercent(notebook: Notebook, options: SerializeOptions =
       out.push(...synthesized, "");
     }
   }
-  for (let i = 0; i < (stash.header_blank_lines ?? 0); i++) {
-    out.push("");
+  // The blank lines after the header go with it when it was deleted.
+  if (!stash.header || out.length > 0) {
+    out.push(...Array<string>(stash.header_blank_lines ?? 0).fill(""));
   }
 
   const cells = allCells.filter((cell) => cell !== headerCell);

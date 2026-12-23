@@ -213,7 +213,8 @@ export function changedMetadataFrom(
  * are the header's envelope (percent carries leading `pre` lines — a shebang,
  * a coding declaration — before its `# ---`; markdown's header is always the
  * file's first line, so `pre` is empty). `editedRawCell` is the edited
- * raw-cell source, or `null` when unchanged/absent; `kernelUpdates` is the
+ * content of the raw cell without its `---` lines (empty when the cell was
+ * deleted), or `null` when unchanged; `kernelUpdates` is the
  * changed-key map from {@link changedMetadataFrom} (empty = no kernel change).
  * Callers only invoke this once they know at least one of the two changed —
  * with both empty they return the stash verbatim without composing this.
@@ -240,15 +241,8 @@ export function emitStashedHeaderCore(
   // non-jupyter content first, then the (possibly rewritten) jupyter section
   // last. For a file whose `jupyter:` block was not last this reorders it (the
   // matches jupytext's canonical output).
-  let editedInner = editedRawCell;
-  if (
-    editedInner.length >= 2 &&
-    HEADER_DELIM_RE.test(editedInner[0]!) &&
-    HEADER_DELIM_RE.test(editedInner[editedInner.length - 1]!)
-  ) {
-    editedInner = editedInner.slice(1, -1);
-  }
-  return [...pre, open, ...editedInner.map(codec.comment), ...newJupyter, close];
+  const newInner = [...editedRawCell.map(codec.comment), ...newJupyter];
+  return newInner.length > 0 ? [...pre, open, ...newInner, close] : pre;
 }
 
 /** Options shared by {@link serializePercent} and {@link serializeMarkdown}. */
@@ -263,8 +257,36 @@ export interface SynthesizeHeaderOptions {
   synthesizeHeader?: boolean;
 }
 
+/**
+ * Find the raw cell that stands for the header's non-`jupyter:` content.
+ * `edited` is that content now: `null` when unchanged, empty when the cell was
+ * deleted. Like jupytext, only a raw cell that is one block between `---` lines
+ * is a header; anything else is written as an ordinary cell, so that no text is
+ * lost and the rest of the header stays valid.
+ */
+export function findHeaderCell(
+  cells: NotebookCell[],
+  hadContent: boolean,
+): { cell: NotebookCell | undefined; edited: string[] | null } {
+  if (!hadContent) {
+    return { cell: undefined, edited: null };
+  }
+  // Only one cell: a copy carries the same stash, and is an ordinary raw cell.
+  // Cutting and pasting the cell drops the stash, so look at the first cell too.
+  const cell = cells.find((c) => c.metadata?.text_as_notebook?.from_header) ?? cells[0];
+  if (cell?.cell_type !== "raw") {
+    return { cell: undefined, edited: [] };
+  }
+  if (headerCellUnchanged(cell)) {
+    return { cell, edited: null };
+  }
+  const lines = sourceToLines(cell.source).join("\n").trim().split("\n");
+  const isBlock = lines.length >= 2 && HEADER_DELIM_RE.test(lines[0]!) && HEADER_DELIM_RE.test(lines[lines.length - 1]!);
+  return isBlock ? { cell, edited: lines.slice(1, -1) } : { cell: undefined, edited: [] };
+}
+
 /** Is a peeled header raw cell (H3-4e) unchanged since it was read? */
-export function headerCellUnchanged(cell: NotebookCell): boolean {
+function headerCellUnchanged(cell: NotebookCell): boolean {
   const original = cell.metadata?.text_as_notebook?.header_source;
   return typeof original === "string" && sourceToLines(cell.source).join("\n") === original;
 }
