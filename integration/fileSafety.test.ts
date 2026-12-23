@@ -109,6 +109,14 @@ describe("file safety", () => {
     assert.strictEqual(readDisk(path.join(dir, "mixed.py")), "\uFEFF# %%\r\na = 1\nb = 2\r\n\r\n# %%\nx = 2\n");
   });
 
+  it("does not write text into an .ipynb chosen with File > Save As", async () => {
+    const { fileUri } = writeFile(dir, "other.ipynb", "{}");
+    const { doc } = await open("nb.py", "# %%\nx = 1\n");
+    const bytes = await vscode.workspace.fs.readFile(doc.uri);
+    await assert.rejects(Promise.resolve(vscode.workspace.fs.writeFile(pynbUriFor(fileUri), bytes)), /with Outputs/);
+    assert.strictEqual(files()["other.ipynb"], "{}");
+  });
+
   it("does not overwrite an outside edit made while the notebook has unsaved changes", async () => {
     const { doc } = await open("shared.py", "# %%\nx = 1\n");
     await setCellText(doc, 0, "x = 'mine'");

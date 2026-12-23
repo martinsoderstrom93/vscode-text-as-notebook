@@ -121,6 +121,12 @@ export class PercentNotebookFs implements vscode.FileSystemProvider {
     _options: { create: boolean; overwrite: boolean },
   ): Promise<void> {
     const real = toRealUri(uri);
+    // File > Save As offers .ipynb names, but what is written here is text.
+    if (/\.ipynb$/i.test(real.path)) {
+      throw vscode.FileSystemError.NoPermissions(
+        "Text as Notebook saves text files. Use Save as .ipynb with Outputs to create an .ipynb file.",
+      );
+    }
     let text: string;
     try {
       const notebook = JSON.parse(new TextDecoder().decode(content)) as Notebook;
