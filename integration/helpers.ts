@@ -34,6 +34,22 @@ export function cleanupTmp(dir: string): void {
   }
 }
 
+/**
+ * Wait until a deleted folder can be created again. Windows only finishes deleting
+ * it once VS Code's watcher lets go, and refuses to use the name until then.
+ */
+export async function folderGone(dir: string): Promise<void> {
+  await waitFor(() => {
+    try {
+      fs.mkdirSync(dir);
+      fs.rmdirSync(dir);
+      return true;
+    } catch {
+      return false;
+    }
+  }, `${path.basename(dir)} to be deleted`);
+}
+
 /** Write `content` to `dir/name` and return the file + backing `pynb:` URIs. */
 export function writeFile(
   dir: string,

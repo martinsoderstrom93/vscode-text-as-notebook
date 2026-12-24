@@ -6,6 +6,7 @@ import {
   cleanupTmp,
   closeAllEditors,
   delay,
+  folderGone,
   hasTabFor,
   makeTmpDir,
   notebookDocFor,
@@ -140,6 +141,7 @@ describe("file safety", () => {
     const { doc } = await open("gone/nb.py", "# %%\nx = 1\n");
     await setCellText(doc, 0, "x = 2");
     fs.rmSync(path.join(dir, "gone"), { recursive: true });
+    await folderGone(path.join(dir, "gone"));
     assert.ok(await doc.save(), "save failed");
     assert.deepStrictEqual(files(), { "gone/nb.py": "# %%\nx = 2\n" });
   });
