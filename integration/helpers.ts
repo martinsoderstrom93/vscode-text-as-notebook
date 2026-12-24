@@ -75,6 +75,33 @@ export function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Wait until VS Code reports changes in a new folder. It scans the workspace in
+ * the background after startup, and never watches a folder created during the scan,
+ * so every attempt uses a new one.
+ */
+export async function watchingReady(): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const dir = makeTmpDir();
+    writeFile(dir, "probe.txt", "1");
+    let seen = false;
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), "*"));
+    watcher.onDidChange(() => (seen = true));
+    try {
+      await delay(250);
+      writeFile(dir, "probe.txt", "22");
+      await waitFor(() => seen, "the change to be reported", 1000);
+      return;
+    } catch {
+      // Not yet: try another folder.
+    } finally {
+      watcher.dispose();
+      cleanupTmp(dir);
+    }
+  }
+  throw new Error("VS Code does not report file changes in the test workspace");
+}
+
 /** The open notebook document at `uri`, if any. */
 export function notebookDocFor(uri: vscode.Uri): vscode.NotebookDocument | undefined {
   const key = uri.toString();

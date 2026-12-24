@@ -9,6 +9,7 @@ import {
   openAsNotebook,
   readDisk,
   waitFor,
+  watchingReady,
   writeFile,
 } from "./helpers.js";
 
@@ -21,6 +22,7 @@ import {
 describe("watcher / self-write suppression", () => {
   let dir: string;
 
+  before(watchingReady);
   beforeEach(() => {
     dir = makeTmpDir();
   });
@@ -37,16 +39,9 @@ describe("watcher / self-write suppression", () => {
 
     // Overwrite the file directly on disk (bypassing the provider) — a genuine
     // foreign edit the watcher should surface as a reload.
-    // VS Code starts the watcher in the background and does not say when it is
-    // ready, so an edit right after opening can go unseen: repeat it until then.
     const external = "# %%\nprint(1)\n\n# %%\nprint(2)\n";
-    const reloaded = () => doc.cellCount === 2;
-    for (let attempt = 0; attempt < 8 && !reloaded(); attempt++) {
-      writeFile(dir, "external.py", external + "\n".repeat(attempt % 2));
-      await delay(1000);
-    }
-
-    assert.ok(reloaded(), "notebook did not reload with the external second cell");
+    writeFile(dir, "external.py", external);
+    await waitFor(() => doc.cellCount === 2, "notebook to reload with the external second cell");
 
     // The reload must leave the notebook clean, or later outside edits are ignored.
     await delay(1000);

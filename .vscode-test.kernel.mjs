@@ -1,11 +1,5 @@
 import { defineConfig } from "@vscode/test-cli";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-// Keep the per-run test profile short and outside the repository. VS Code
-// creates a Unix-domain socket in this directory, and a long checkout path
-// exceeds macOS's 103-character socket limit.
-const testUserDataDir = join(tmpdir(), `tan-vscode-test-${process.pid}`);
+import { testLaunchArgs } from "./tools/vscode-test-profile.mjs";
 
 // The opt-in KERNEL-BACKED integration arm. Separate from
 // .vscode-test.mjs (the fast, kernel-free gate) so a live kernel is never on the
@@ -22,11 +16,7 @@ export default defineConfig({
   version: "stable",
   installExtensions: ["ms-toolsai.jupyter"],
   workspaceFolder: "./integration/.workspace",
-  launchArgs: [
-    `--user-data-dir=${testUserDataDir}`,
-    "--disable-workspace-trust",
-    "--disable-gpu",
-  ],
+  launchArgs: testLaunchArgs(),
   mocha: {
     ui: "bdd",
     // Kernel start + execution can take several seconds cold; keep headroom.
