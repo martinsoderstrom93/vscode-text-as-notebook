@@ -1,6 +1,6 @@
 # The published VSIX contains only the extension bundle and Marketplace files.
-# This public template intentionally names only files that exist in the public
-# repository; private-dev files are excluded by the export allowlist instead.
+# vsce does not read .gitignore, so ignored local files must be listed here too.
+# `npm run check:package` fails if anything unexpected would be packaged.
 
 src/**
 tests/**
@@ -12,17 +12,27 @@ integration/**
 out/**
 node_modules/**
 .venv/**
+.vscode-test/**
+*.vsix
+
+# Local links, which may point outside this repository.
+planning
+planning/**
+backlog
+backlog/**
+.claude
+.claude/**
 
 .gitattributes
 .gitignore
 .vscode-test.mjs
 .vscode-test.kernel.mjs
 CONTRIBUTING.md
+RELEASING.md
 package-lock.json
 tsconfig.json
 tsconfig.integration.json
 vitest.config.ts
-PUBLIC_SOURCE.json
 
 media/make-icon.mjs
 media/notebook-command-palette.png

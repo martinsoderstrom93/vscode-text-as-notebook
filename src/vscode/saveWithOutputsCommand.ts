@@ -31,7 +31,8 @@
  */
 
 import * as vscode from "vscode";
-import { commandArgUri, errorText, showError } from "./messages.js";
+import { toPortableNotebook, type Notebook } from "../core/index.js";
+import { basename, commandArgUri, confirmOverwrite, errorText, fileExists, showError } from "./messages.js";
 import { PYNB_SCHEME, toRealUri } from "./percentFs.js";
 
 const EMPTY_IPYNB = JSON.stringify({ cells: [], metadata: {}, nbformat: 4, nbformat_minor: 5 });
@@ -102,17 +103,41 @@ export async function writeNotebookWithOutputs(
   const executionOrders = data.cells.map((cell) => cell.executionSummary?.executionOrder);
   const jupyterMeta = sourceJupyterMetadata(source.metadata);
 
-  await vscode.workspace.fs.writeFile(dest, new TextEncoder().encode(EMPTY_IPYNB));
-  const doc = await vscode.workspace.openNotebookDocument(dest);
-  const edit = new vscode.WorkspaceEdit();
-  edit.set(dest, [
-    vscode.NotebookEdit.replaceCells(new vscode.NotebookRange(0, doc.cellCount), data.cells),
-    vscode.NotebookEdit.updateNotebookMetadata(withNestedJupyterMetadata(data.metadata, jupyterMeta)),
-  ]);
-  await vscode.workspace.applyEdit(edit);
-  await doc.save();
-  await restoreDroppedFidelity(dest, executionOrders, jupyterMeta);
-  return doc;
+  // An open document remembers the file's timestamp. Seeding the file under it
+  // would make its save fail as a conflict and leave the empty seed on disk.
+  const alreadyOpen = findOpenNotebook(dest);
+  if (alreadyOpen?.isDirty) {
+    throw new Error(`${basename(dest)} is open with unsaved changes. Save or close it first`);
+  }
+  let seeded = false;
+  const previous = (await fileExists(dest)) ? await vscode.workspace.fs.readFile(dest) : undefined;
+  try {
+    if (!alreadyOpen) {
+      await vscode.workspace.fs.writeFile(dest, new TextEncoder().encode(EMPTY_IPYNB));
+      seeded = true;
+    }
+    const doc = await vscode.workspace.openNotebookDocument(dest);
+    const edit = new vscode.WorkspaceEdit();
+    edit.set(dest, [
+      vscode.NotebookEdit.replaceCells(new vscode.NotebookRange(0, doc.cellCount), data.cells),
+      vscode.NotebookEdit.updateNotebookMetadata(withNestedJupyterMetadata(data.metadata, jupyterMeta)),
+    ]);
+    if (!(await vscode.workspace.applyEdit(edit)) || !(await doc.save())) {
+      throw new Error(`VS Code could not write ${basename(dest)}`);
+    }
+    await restoreDroppedFidelity(dest, executionOrders, jupyterMeta);
+    return doc;
+  } catch (err) {
+    // Never leave the seed behind in place of what was there before.
+    if (seeded) {
+      if (previous) {
+        await vscode.workspace.fs.writeFile(dest, previous);
+      } else {
+        await vscode.workspace.fs.delete(dest, { useTrash: false });
+      }
+    }
+    throw err;
+  }
 }
 
 /** Fold the source's jupyter metadata into the shape the builtin ipynb
@@ -153,10 +178,9 @@ async function restoreDroppedFidelity(
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const raw = new TextDecoder().decode(await vscode.workspace.fs.readFile(dest));
-      const json = JSON.parse(raw) as {
-        cells: { cell_type?: string; execution_count?: number | null }[];
-        metadata: Record<string, unknown>;
-      };
+      // The live cells also carry our round-trip bookkeeping, which means
+      // nothing in a real .ipynb.
+      const json = toPortableNotebook(JSON.parse(raw) as Notebook);
       json.cells.forEach((cell, i) => {
         if (cell.cell_type === "code") {
           cell.execution_count = executionOrders[i] ?? null;
@@ -199,7 +223,7 @@ function sourceJupyterMetadata(meta: { [k: string]: unknown } | undefined): {
   };
 }
 
-/** The open `pynb:` notebook document at `uri`, if any. */
+/** The open notebook document at `uri`, if any. */
 function findOpenNotebook(uri: vscode.Uri): vscode.NotebookDocument | undefined {
   const key = uri.toString();
   return vscode.workspace.notebookDocuments.find((doc) => doc.uri.toString() === key);
@@ -223,13 +247,21 @@ async function saveNotebookWithOutputs(arg?: unknown): Promise<void> {
     return;
   }
 
-  const dest = await vscode.window.showSaveDialog({
+  let dest = await vscode.window.showSaveDialog({
     defaultUri: defaultIpynbUri(target),
     filters: { "Jupyter Notebook": ["ipynb"] },
     saveLabel: "Save with Outputs",
   });
   if (!dest) {
     return; // cancelled
+  }
+  // Some platforms' dialogs return the name as typed or picked, so it can be the
+  // text file itself. Only ever write to an .ipynb.
+  if (!/\.ipynb$/i.test(dest.path)) {
+    dest = dest.with({ path: dest.path + ".ipynb" });
+    if (!(await confirmOverwrite(dest))) {
+      return;
+    }
   }
 
   try {

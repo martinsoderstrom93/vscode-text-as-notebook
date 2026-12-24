@@ -81,9 +81,8 @@ describe("toPortableNotebook rescues a leaked stash before 2a serialization", ()
     };
   }
 
-  it("serializePercent silently drops a leaked from_header cell (the trap)", () => {
-    // Its content ("title: My notes") is nowhere in the output — cell loss.
-    expect(serializePercent(leakedFromHeaderNotebook())).toBe("# %%\nx = 1\n");
+  it("serializePercent writes a leaked from_header cell when there is no header to hold it", () => {
+    expect(serializePercent(leakedFromHeaderNotebook())).toContain("# title: My notes");
   });
 
   it("keeps the cell as a normal cell once the stash is stripped", () => {

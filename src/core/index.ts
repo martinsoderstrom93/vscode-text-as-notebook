@@ -24,6 +24,7 @@ export {
 export { isMagic, commentMagic, uncommentMagic } from "./magics.js";
 export { StringParser } from "./stringParser.js";
 export { toPortableNotebook } from "./portable.js";
+export { restoreLineEndings } from "./lineEndings.js";
 export { validateNbformatJson } from "./nbformat.js";
 export type {
   Notebook,

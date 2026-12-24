@@ -13,18 +13,19 @@
  *
  *   - clean notebook → silently close the old tab and reopen at the new
  *     `pynb:` URI (the moved file on disk is already authoritative);
- *   - dirty  notebook → toast offering "Move to new location", which carries
- *     the live (edited) model to the new path before closing the old tab, so
- *     unsaved work follows the file.
+ *   - dirty  notebook → the same, with the unsaved edits and outputs carried
+ *     over. They stay unsaved: nothing is written to disk until the user saves,
+ *     just as when a text file with unsaved edits is renamed.
  *
  * A terminal `mv` isn't reported here — that path stays on the orphan default,
  * matching plain-text editors.
  */
 
 import * as vscode from "vscode";
-import { showError } from "./messages.js";
+import { errorText, showError } from "./messages.js";
 import { PYNB_SCHEME, toRealUri } from "./percentFs.js";
 import { remapRenamedRealPath } from "./renamePath.js";
+import { buildNotebookDataWithOutputs } from "./saveWithOutputsCommand.js";
 
 /** The `pynb:` URI backing a given real fs-path — the inverse of toRealUri. */
 function toPynbUri(realFsPath: string): vscode.Uri {
@@ -48,51 +49,43 @@ async function openNotebook(uri: vscode.Uri): Promise<void> {
   await vscode.commands.executeCommand("vscode.openWith", uri, "jupyter-notebook");
 }
 
-async function retargetClean(oldPynb: vscode.Uri, newRealFsPath: string): Promise<void> {
-  // The file already lives at the new path on disk and the model is clean, so
-  // reopening there loses nothing. Open the new one first, then drop the old
-  // tab, to keep an editor in view throughout.
-  await openNotebook(toPynbUri(newRealFsPath));
-  await closeNotebookTab(oldPynb);
+/** Put the live contents of `nb` into the notebook at `target`, as unsaved edits. */
+async function carryOver(nb: vscode.NotebookDocument, target: vscode.Uri): Promise<void> {
+  const moved = await vscode.workspace.openNotebookDocument(target);
+  // Read `nb` as late as possible: it can still be edited or run until here.
+  const { cells, metadata } = buildNotebookDataWithOutputs(nb);
+  const edit = new vscode.WorkspaceEdit();
+  edit.set(target, [
+    vscode.NotebookEdit.replaceCells(new vscode.NotebookRange(0, moved.cellCount), cells),
+    vscode.NotebookEdit.updateNotebookMetadata(metadata ?? {}),
+  ]);
+  if (!(await vscode.workspace.applyEdit(edit))) {
+    throw new Error("VS Code did not accept the unsaved edits there");
+  }
 }
 
-async function retargetDirty(
-  nb: vscode.NotebookDocument,
-  oldRealFsPath: string,
-  newRealFsPath: string,
-): Promise<void> {
-  const oldName = oldRealFsPath.split(/[/\\]/).pop() ?? oldRealFsPath;
-  const newName = newRealFsPath.split(/[/\\]/).pop() ?? newRealFsPath;
-  const choice = await vscode.window.showWarningMessage(
-    `Text as Notebook: "${oldName}" was moved to "${newName}", but has unsaved changes. ` +
-      "Move your unsaved edits to the new location?",
-    { modal: false },
-    "Move to new location",
-  );
-  if (choice !== "Move to new location") return; // leave the tab orphaned; edits stay safe in memory.
+/** Close a notebook whose unsaved edits now live elsewhere, without a question. */
+async function discard(nb: vscode.NotebookDocument): Promise<void> {
+  const editor = await vscode.window.showNotebookDocument(nb);
+  // The command acts on whichever editor is active, so be sure it is this one.
+  if (vscode.window.activeNotebookEditor === editor) {
+    await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
+  }
+  await closeNotebookTab(nb.uri);
+}
 
-  const oldReal = vscode.Uri.file(oldRealFsPath);
-  const newReal = vscode.Uri.file(newRealFsPath);
-  try {
-    // Persist the live edits through the real serializer + our transcoder.
-    // Because writeFile is deliberately dumb about a missing .py, this recreates
-    // the file at the *old* path with the edited content.
-    if (!(await nb.save())) {
-      showError(`could not save unsaved changes before moving "${oldName}".`);
-      return;
-    }
-    // Make the new path authoritative (it holds the pre-rename bytes), then
-    // remove the transient old file — never delete before the new copy exists.
-    await vscode.workspace.fs.copy(oldReal, newReal, { overwrite: true });
-    await openNotebook(toPynbUri(newRealFsPath));
-    await vscode.workspace.fs.delete(oldReal, { useTrash: false });
+async function retarget(nb: vscode.NotebookDocument, newRealFsPath: string): Promise<void> {
+  const target = toPynbUri(newRealFsPath);
+  // Opening a missing file would show an empty editor instead of failing.
+  await vscode.workspace.fs.stat(target);
+  // Open the new one first, then drop the old tab, to keep an editor in view.
+  await openNotebook(target);
+  if (nb.isDirty) {
+    await carryOver(nb, target);
+    await discard(nb);
+    await openNotebook(target);
+  } else {
     await closeNotebookTab(nb.uri);
-  } catch (err) {
-    showError(
-      `failed to move "${oldName}" to "${newName}": ${
-        err instanceof Error ? err.message : String(err)
-      }. Your edits are still open in the original tab.`,
-    );
   }
 }
 
@@ -104,10 +97,13 @@ async function handleRenames(event: vscode.FileRenameEvent): Promise<void> {
     for (const { oldUri, newUri } of event.files) {
       const newRealFsPath = remapRenamedRealPath(realFsPath, oldUri.fsPath, newUri.fsPath);
       if (newRealFsPath === undefined) continue;
-      if (nb.isDirty) {
-        await retargetDirty(nb, realFsPath, newRealFsPath);
-      } else {
-        await retargetClean(nb.uri, newRealFsPath);
+      try {
+        await retarget(nb, newRealFsPath);
+      } catch (err) {
+        showError(
+          `could not reopen "${realFsPath}" at "${newRealFsPath}": ${errorText(err)}. ` +
+            "The notebook is still open in its original tab.",
+        );
       }
       break; // one rename pair can affect a given notebook at most once.
     }

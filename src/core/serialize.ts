@@ -27,13 +27,20 @@
 import {
   cellLanguage,
   cellMagicLine,
+  IGNORE_CELL_METADATA,
   isActive,
   isCellMagicLanguage,
   metadataToDoublePercentOptions,
   sameLanguage,
 } from "./cellMetadata.js";
-import { buildJupyterHeader, changedJupyterMetadata, emitStashedHeader } from "./header.js";
-import { headerCellUnchanged, type SynthesizeHeaderOptions } from "./headerCore.js";
+import {
+  buildJupyterHeader,
+  changedJupyterMetadata,
+  emitStashedHeader,
+  headerRawCellLines,
+  splitStashedHeader,
+} from "./header.js";
+import { findHeaderCell, type SynthesizeHeaderOptions } from "./headerCore.js";
 import { commentMagic } from "./magics.js";
 import { parseMarker, type ParsedMarker } from "./marker.js";
 import { sourceToLines, type CellMetadata, type Notebook, type NotebookCell } from "./types.js";
@@ -44,6 +51,7 @@ export type SerializeOptions = SynthesizeHeaderOptions;
 export function serializePercent(notebook: Notebook, options: SerializeOptions = {}): string {
   const stash = notebook.metadata?.text_as_notebook ?? {};
   const eol = stash.crlf ? "\r\n" : "\n";
+  const bom = stash.bom ? "\uFEFF" : "";
   const out: string[] = [];
 
   const allCells = notebook.cells ?? [];
@@ -51,14 +59,16 @@ export function serializePercent(notebook: Notebook, options: SerializeOptions =
   // H3-4e: the leading raw cell peeled from non-jupyter YAML header content is
   // reproduced by the header, not emitted as a cell. Reproduce the header bytes
   // verbatim when that cell is unchanged; reassemble from it when it was edited.
-  const headerCell = allCells.find((c) => c.metadata?.text_as_notebook?.from_header);
+  const headerParts = stash.header && splitStashedHeader(stash.header);
+  const { cell: headerCell, edited: editedRawCell } = findHeaderCell(
+    allCells,
+    !!headerParts && headerRawCellLines(headerParts.inner).length > 0,
+  );
   if (stash.header) {
     // Verbatim wins, except where a specific surface of the same header was
     // edited: the peeled raw cell (H3-4e) and/or the surfaced kernel metadata
     // during kernel-metadata write-back. emitStashedHeader reproduces the stash
     // byte-for-byte when neither changed, and surgically rewrites only what did.
-    const editedRawCell =
-      headerCell && !headerCellUnchanged(headerCell) ? sourceToLines(headerCell.source) : null;
     const kernelUpdates = changedJupyterMetadata(
       stash.header,
       (notebook.metadata ?? {}) as Record<string, unknown>,
@@ -73,15 +83,16 @@ export function serializePercent(notebook: Notebook, options: SerializeOptions =
       out.push(...synthesized, "");
     }
   }
-  for (let i = 0; i < (stash.header_blank_lines ?? 0); i++) {
-    out.push("");
+  // The blank lines after the header go with it when it was deleted.
+  if (!stash.header || out.length > 0) {
+    out.push(...Array<string>(stash.header_blank_lines ?? 0).fill(""));
   }
 
-  const cells = allCells.filter((cell) => !cell.metadata?.text_as_notebook?.from_header);
+  const cells = allCells.filter((cell) => cell !== headerCell);
   cells.forEach((cell, index) => {
-    out.push(...cellLines(cell, index === 0));
-
     const isLast = index === cells.length - 1;
+    out.push(...originalLines(cell, canonicalCellLines(cell, index === 0), isLast));
+
     const linesToNext = readLinesToNextCell(cell);
     // For the last cell, 1 means "just the final newline" (jupytext semantics).
     const blanks = isLast ? Math.max(0, linesToNext - 1) : Math.max(0, linesToNext);
@@ -91,9 +102,9 @@ export function serializePercent(notebook: Notebook, options: SerializeOptions =
   });
 
   if (out.length === 0) {
-    return "";
+    return bom;
   }
-  return out.join(eol) + (stash.no_final_newline ? "" : eol);
+  return bom + out.join(eol) + (stash.no_final_newline ? "" : eol);
 }
 
 function readLinesToNextCell(cell: NotebookCell): number {
@@ -106,11 +117,11 @@ function commentLines(lines: string[]): string[] {
   return lines.map((line) => (line ? "# " + line : "#"));
 }
 
-/** The jupyter cell metadata, minus our internal round-trip bookkeeping keys. */
+/** The jupyter cell metadata, minus display state and our round-trip bookkeeping. */
 function jupyterMetadata(metadata: CellMetadata | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(metadata ?? {})) {
-    if (key === "text_as_notebook" || key === "lines_to_next_cell" || key === "cell_marker") {
+    if (IGNORE_CELL_METADATA.has(key)) {
       continue;
     }
     out[key] = (metadata as Record<string, unknown>)[key];
@@ -169,7 +180,18 @@ function markdownToText(source: string[], cellMarker: unknown): string[] | null 
   return body.join("\n").split("\n");
 }
 
-function cellLines(cell: NotebookCell, isFirst: boolean): string[] {
+/**
+ * The lines to write for a cell: `lines` as serialized, or the ones that were on
+ * disk when the cell is still what it was then.
+ */
+export function originalLines(cell: NotebookCell, lines: string[], isLast: boolean): string[] {
+  const verbatim = cell.metadata?.text_as_notebook?.verbatim;
+  const unchanged = verbatim?.written === lines.join("\n") && (isLast || !verbatim.unclosed);
+  return unchanged ? verbatim.original.split("\n") : lines;
+}
+
+/** A cell's marker and body, not considering what they looked like on disk. */
+export function canonicalCellLines(cell: NotebookCell, isFirst: boolean): string[] {
   const cellStash = cell.metadata?.text_as_notebook ?? {};
   const source = sourceToLines(cell.source);
   const cellType = cell.cell_type;

@@ -12,6 +12,7 @@ import { cellMagicLine, isActive, isCellMagicLanguage } from "./cellMetadata.js"
 import { headerRawCellLines, parseJupyterHeaderMetadata, selectJupyterMetadata } from "./header.js";
 import { uncommentMagic } from "./magics.js";
 import { isCellMarker, parseMarker } from "./marker.js";
+import { canonicalCellLines } from "./serialize.js";
 import { StringParser } from "./stringParser.js";
 import {
   linesToSource,
@@ -82,6 +83,10 @@ function extractTripleQuote(
 export function parsePercent(text: string): Notebook {
   const stash: NotebookStash = {};
 
+  if (text.startsWith("\uFEFF")) {
+    stash.bom = true;
+    text = text.slice(1);
+  }
   // Line-ending style: normalize to \n internally, restore on serialize.
   if (text.includes("\r\n")) {
     stash.crlf = true;
@@ -273,6 +278,15 @@ export function parsePercent(text: string): Notebook {
     if (cellType === "code") {
       cell.outputs = [];
       cell.execution_count = null;
+    }
+    // Text cells only: magics in code are always written commented.
+    if (cellType !== "code") {
+      const original = lines.slice(start, contentEnd).join("\n");
+      const written = canonicalCellLines(cell, false).join("\n");
+      if (written !== original) {
+        const verbatim = { written, original, ...(parser.isQuoted() ? { unclosed: true } : {}) };
+        metadata.text_as_notebook = { ...metadata.text_as_notebook, verbatim };
+      }
     }
     cells.push(cell);
 

@@ -17,12 +17,35 @@ import * as vscode from "vscode";
 import { registerConvertCommands } from "./vscode/convertCommands.js";
 import { resolveForeignConventionOnOpen } from "./vscode/foreignConventionDialog.js";
 import { handOffCounterpart } from "./vscode/handoff.js";
-import { commandArgUri } from "./vscode/messages.js";
+import { commandArgUri, errorText } from "./vscode/messages.js";
 import { registerNewNotebookCommand } from "./vscode/newNotebookCommand.js";
 import { registerOpenAsTextCommand } from "./vscode/openAsTextCommand.js";
 import { PercentNotebookFs, PYNB_SCHEME } from "./vscode/percentFs.js";
 import { registerRenameHandler } from "./vscode/renameHandler.js";
 import { registerSaveWithOutputsCommand } from "./vscode/saveWithOutputsCommand.js";
+import { decodeText } from "./vscode/textFile.js";
+
+/** Refuse a file that is not UTF-8 before anything is closed or opened. */
+async function checkReadable(target: vscode.Uri): Promise<boolean> {
+  let bytes: Uint8Array;
+  try {
+    bytes = await vscode.workspace.fs.readFile(target);
+  } catch {
+    return true; // Missing or unreadable: opening it reports the reason.
+  }
+  try {
+    decodeText(bytes, target);
+    return true;
+  } catch (err) {
+    const openAsText = "Open as Text";
+    void vscode.window.showErrorMessage(`Text as Notebook: ${errorText(err)}`, openAsText).then((choice) => {
+      if (choice === openAsText) {
+        void vscode.window.showTextDocument(target);
+      }
+    });
+    return false;
+  }
+}
 
 export function activate(context: vscode.ExtensionContext): void {
   registerConvertCommands(context);
@@ -52,6 +75,9 @@ export function activate(context: vscode.ExtensionContext): void {
           void vscode.window.showErrorMessage(
             `Text as Notebook: only files on disk can be opened as notebooks (got scheme "${target.scheme}").`,
           );
+          return;
+        }
+        if (!(await checkReadable(target))) {
           return;
         }
         // Hand off from the text buffer first: if this

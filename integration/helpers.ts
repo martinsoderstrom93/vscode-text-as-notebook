@@ -34,6 +34,22 @@ export function cleanupTmp(dir: string): void {
   }
 }
 
+/**
+ * Wait until a deleted folder can be created again. Windows only finishes deleting
+ * it once VS Code's watcher lets go, and refuses to use the name until then.
+ */
+export async function folderGone(dir: string): Promise<void> {
+  await waitFor(() => {
+    try {
+      fs.mkdirSync(dir);
+      fs.rmdirSync(dir);
+      return true;
+    } catch {
+      return false;
+    }
+  }, `${path.basename(dir)} to be deleted`);
+}
+
 /** Write `content` to `dir/name` and return the file + backing `pynb:` URIs. */
 export function writeFile(
   dir: string,
@@ -75,6 +91,33 @@ export function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * Wait until VS Code reports changes in a new folder. It scans the workspace in
+ * the background after startup, and never watches a folder created during the scan,
+ * so every attempt uses a new one.
+ */
+export async function watchingReady(): Promise<void> {
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const dir = makeTmpDir();
+    writeFile(dir, "probe.txt", "1");
+    let seen = false;
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(dir), "*"));
+    watcher.onDidChange(() => (seen = true));
+    try {
+      await delay(250);
+      writeFile(dir, "probe.txt", "22");
+      await waitFor(() => seen, "the change to be reported", 1000);
+      return;
+    } catch {
+      // Not yet: try another folder.
+    } finally {
+      watcher.dispose();
+      cleanupTmp(dir);
+    }
+  }
+  throw new Error("VS Code does not report file changes in the test workspace");
+}
+
 /** The open notebook document at `uri`, if any. */
 export function notebookDocFor(uri: vscode.Uri): vscode.NotebookDocument | undefined {
   const key = uri.toString();
@@ -100,6 +143,16 @@ export function hasTabFor(uri: vscode.Uri): boolean {
 
 export async function openAsNotebook(fileUri: vscode.Uri): Promise<void> {
   await vscode.commands.executeCommand("textAsNotebook.openAsNotebook", fileUri);
+}
+
+/** Replace a cell's text through the notebook model, as typing in it would. */
+export async function setCellText(doc: vscode.NotebookDocument, index: number, text: string): Promise<void> {
+  const cell = doc.cellAt(index).document;
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(cell.uri, new vscode.Range(cell.positionAt(0), cell.positionAt(cell.getText().length)), text);
+  if (!(await vscode.workspace.applyEdit(edit))) {
+    throw new Error("cell edit was not applied");
+  }
 }
 
 export async function closeAllEditors(): Promise<void> {

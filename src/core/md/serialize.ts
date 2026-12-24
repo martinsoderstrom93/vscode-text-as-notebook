@@ -22,37 +22,21 @@
  * `lines_to_next_cell` override when the reader recorded a non-default gap.
  */
 
-import { cellLanguage, isActive, metadataToText } from "../cellMetadata.js";
-import { headerCellUnchanged, type SynthesizeHeaderOptions } from "../headerCore.js";
+import { cellLanguage, IGNORE_CELL_METADATA, isActive, metadataToText } from "../cellMetadata.js";
+import { findHeaderCell, type SynthesizeHeaderOptions } from "../headerCore.js";
+import { originalLines } from "../serialize.js";
 import { sourceToLines, type Notebook, type NotebookCell } from "../types.js";
 import { mainLanguageFromMetadata, threeBackticksOrMore } from "./format.js";
 import {
   buildMarkdownHeader,
   changedMarkdownJupyterMetadata,
   emitStashedMarkdownHeader,
+  splitMarkdownHeaderInner,
 } from "./header.js";
 import { readMarkdownCell } from "./parse.js";
 
 /** Options for {@link serializeMarkdown} (parity with percent's serializer). */
 export type SerializeMarkdownOptions = SynthesizeHeaderOptions;
-
-// Cell metadata that must not enter the text option string (jupytext's
-// _IGNORE_CELL_METADATA + our round-trip stash key). metadata_to_text also
-// drops the _JUPYTEXT_CELL_METADATA keys, but we strip them up front too.
-const IGNORE_CELL_METADATA = new Set([
-  "autoscroll",
-  "collapsed",
-  "scrolled",
-  "trusted",
-  "execution",
-  "ExecuteTime",
-  "skipline",
-  "noskipline",
-  "cell_marker",
-  "lines_to_next_cell",
-  "lines_to_end_of_cell_marker",
-  "text_as_notebook",
-]);
 
 /** cell_source: lines with a trailing "" when the source ends in a newline / is empty. */
 function cellSource(cell: NotebookCell): string[] {
@@ -194,12 +178,18 @@ class MarkdownCellExporter {
   }
 }
 
+/** A cell's lines, not considering what they looked like on disk. */
+export function markdownCellText(cell: NotebookCell, defaultLanguage: string): string[] {
+  return new MarkdownCellExporter(cell, defaultLanguage).export().text;
+}
+
 export function serializeMarkdown(
   notebook: Notebook,
   options: SerializeMarkdownOptions = {},
 ): string {
   const stash = notebook.metadata?.text_as_notebook ?? {};
   const eol = stash.crlf ? "\r\n" : "\n";
+  const bom = stash.bom ? "\uFEFF" : "";
   const allCells = notebook.cells ?? [];
 
   const meta = (notebook.metadata ?? {}) as Record<string, unknown>;
@@ -208,10 +198,11 @@ export function serializeMarkdown(
   // Header: reproduce the verbatim stash (reassembling only an edited raw cell
   // or a changed kernel), or synthesize one for a fresh/converted notebook.
   const header: string[] = [];
-  const headerCell = allCells.find((c) => c.metadata?.text_as_notebook?.from_header);
+  const { cell: headerCell, edited: editedRawCell } = findHeaderCell(
+    allCells,
+    !!stash.header && splitMarkdownHeaderInner(stash.header.slice(1, -1)).nonJupyter.length > 0,
+  );
   if (stash.header) {
-    const editedRawCell =
-      headerCell && !headerCellUnchanged(headerCell) ? sourceToLines(headerCell.source) : null;
     const kernelUpdates = changedMarkdownJupyterMetadata(stash.header, meta);
     header.push(...emitStashedMarkdownHeader(stash.header, editedRawCell, kernelUpdates));
   } else if (options.synthesizeHeader) {
@@ -221,8 +212,11 @@ export function serializeMarkdown(
     }
   }
 
-  const cells = allCells.filter((c) => !c.metadata?.text_as_notebook?.from_header);
-  const exported = cells.map((cell) => new MarkdownCellExporter(cell, defaultLanguage).export());
+  const cells = allCells.filter((c) => c !== headerCell);
+  const exported = cells.map((cell, i) => {
+    const result = new MarkdownCellExporter(cell, defaultLanguage).export();
+    return { ...result, text: originalLines(cell, result.text, i === cells.length - 1) };
+  });
 
   // Blank-line accounting, mirroring jupytext's reversed concatenation.
   let lines: string[] = [];
@@ -266,11 +260,11 @@ export function serializeMarkdown(
 
   const all = [...headerLines, ...lines];
   if (all.length === 0) {
-    return "";
+    return bom;
   }
   let result = all.join(eol);
   if (stash.no_final_newline && result.endsWith(eol)) {
     result = result.slice(0, -eol.length);
   }
-  return result;
+  return bom + result;
 }

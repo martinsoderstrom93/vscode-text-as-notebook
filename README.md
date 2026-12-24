@@ -56,6 +56,8 @@ Conversions are one-way: the source file is unchanged, and the two files are not
 
 ## Limitations
 
+- Text files must be saved as UTF-8. Other encodings are refused, so that no characters are damaged.
+- Images pasted into Markdown cells are not saved, because text files cannot store them. Link to an image file instead.
 - The desktop VS Code app is supported. Browser-only `vscode.dev` and `github.dev` are not supported.
 - macOS has CI coverage but has not been manually tested.
 

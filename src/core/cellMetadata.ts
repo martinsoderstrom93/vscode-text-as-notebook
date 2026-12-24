@@ -31,6 +31,24 @@ export const JUPYTER_LANGUAGES: ReadonlySet<string> = new Set([
 const IS_IDENTIFIER_RE = /^[a-zA-Z_.]+[a-zA-Z0-9_.]*$/;
 const IS_VALID_METADATA_KEY_RE = /^[a-zA-Z0-9_.@/-]+$/;
 
+// Cell metadata that must not enter the text option string (jupytext's
+// _IGNORE_CELL_METADATA + our round-trip stash key). metadata_to_text also
+// drops the _JUPYTEXT_CELL_METADATA keys, but we strip them up front too.
+export const IGNORE_CELL_METADATA = new Set([
+  "autoscroll",
+  "collapsed",
+  "scrolled",
+  "trusted",
+  "execution",
+  "ExecuteTime",
+  "skipline",
+  "noskipline",
+  "cell_marker",
+  "lines_to_next_cell",
+  "lines_to_end_of_cell_marker",
+  "text_as_notebook",
+]);
+
 // jupytext cell metadata that never enters the text option string.
 const JUPYTEXT_CELL_METADATA = new Set([
   "skipline",
